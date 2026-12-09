@@ -1,5 +1,5 @@
 // Offline-Speicher für die App selbst. Live-Daten gehen immer direkt ins Netz.
-const APP_VER = 'app-5';
+const APP_VER = 'app-6';
 const DATA_VER = '20261209';
 const CACHE = 'hkbus-' + APP_VER + '-' + DATA_VER;
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'data/hk.json', 'icons/icon-192.png', 'icons/icon-512.png'];
@@ -28,7 +28,7 @@ self.addEventListener('fetch', e => {
   }
   // übrige eigene Dateien: erst Netz (damit Updates ankommen), sonst Speicher
   if (url.startsWith(self.registration.scope)) {
-    e.respondWith(fetch(e.request).then(r => {
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
