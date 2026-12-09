@@ -127,7 +127,7 @@ function cum(v) {
 function rideMin(v, p, k) {
   const c = cum(v), d = c[k] - c[p], L = c[c.length - 1];
   if (v.co === 'mtr') return Math.max(2, d / ((MTRL[v.route] || [0, 0, 600])[2]) + (k - p) * 0.6);
-  if (isFerry(v)) return Math.max(5, d / 420 + 3);
+  if (isFerry(v)) { const m = ferryDur.get(v.key + '|' + v.b); if (m && p === 0 && k === v.stops.length - 1) return m; return Math.max(5, d / 420 + 3); }
   let m = d / 280 + (k - p) * 0.25;
   if (v.jt > 0 && L > 0) { const sp = L / v.jt; if (sp > 120 && sp < 900) m = v.jt * d / L; }
   return Math.max(1, m);
@@ -235,19 +235,75 @@ async function kmbList(stop, route, bound, st, seq, strict) {
   return bestSeq(d, seq).map(e => mkEta(e, 'kmb'));
 }
 const stName = code => { const i = SID.get(code); return i != null ? nm(S[i]) : code; };
+
+/* Fähren live: Sun Ferry und HKKF melden jede Fahrt, die gerade unterwegs ist, mit Ankunftszeit und Position */
+function hhmmNear(s, ref) {
+  if (!s) return null;
+  s = String(s).trim();
+  if (/\d{4}-\d{2}-\d{2}/.test(s)) { const iso = s.replace(' ', 'T'); const t = Date.parse(/([+-]\d{2}:?\d{2}|Z)$/.test(iso) ? iso : iso + '+08:00'); return isNaN(t) ? null : t; }
+  const m = /^(\d{1,2}):(\d{2})/.exec(s);
+  if (!m) return null;
+  const mid = Math.floor((ref + H8) / DAY) * DAY - H8;
+  let best = null;
+  for (const d of [-DAY, 0, DAY]) { const t = mid + d + (+m[1] * 60 + +m[2]) * 60000; if (best == null || Math.abs(t - ref) < Math.abs(best - ref)) best = t; }
+  return best;
+}
+const ferryDur = new Map(); // gemessene Fahrzeit je Fährlinie (Minuten), aus den Live-Daten
+function ferryLive(v) {
+  let url;
+  if (v.co === 'sunferry') url = `https://www.sunferry.com.hk/eta/?route=${encodeURIComponent(v.route)}`;
+  else if (v.co === 'hkkf') url = `https://www.hkkfeta.com/opendata/eta/${v.route.replace(/^KF/, '')}/${v.b === 'I' ? 'inbound' : 'outbound'}`;
+  else return Promise.resolve(null); // Fortune Ferry: keine verlässlichen Live-Daten
+  return cached('f' + url, () => getJSON(url).then(j => {
+    const now = Date.now(), zh = settings.lang === 'zh';
+    const list = (j && Array.isArray(j.data) ? j.data : []).map(x => ({
+      dep: hhmmNear(x.depart_time || x.Depart_Time || x.departTime, now),
+      eta: hhmmNear(x.eta || x.ETA || x.Eta, now),
+      lat: +x.lat || +x.Lat || null, lng: +x.lng || +x.Lng || null,
+      rmk: String((zh ? (x.rmk_tc || x.Remark_TC) : (x.rmk_en || x.Remark_EN)) || '').trim(),
+      vessel: x.vesselcode || ''
+    })).filter(x => x.eta || x.dep);
+    for (const x of list) if (x.dep && x.eta && x.eta > x.dep) { const m = (x.eta - x.dep) / 60000; if (m > 5 && m < 120) ferryDur.set(v.key + '|' + v.b, m); }
+    return list;
+  }), 30000);
+}
+/* Live-Fahrt der passenden Fahrplan-Abfahrt zuordnen (nächste Abfahrt, höchstens 8 Min daneben) */
+function matchFerry(live, tts) {
+  const m = new Map();
+  if (live) for (const x of live) {
+    if (!x.dep) continue;
+    let best = null;
+    for (const t0 of tts) if (Math.abs(t0 - x.dep) <= 480000 && !m.has(t0) && (best == null || Math.abs(t0 - x.dep) < Math.abs(best - x.dep))) best = t0;
+    if (best != null) m.set(best, x);
+  }
+  return m;
+}
+async function ferryEta(v, p) {
+  let live = null;
+  try { live = await ferryLive(v); } catch (e) { live = null; }
+  const now = Date.now(), last = p === v.stops.length - 1;
+  const off = p ? rideMin(v, 0, p) : 0, out = [], used = new Set();
+  const tts = timetable(v, now - (off + 90) * 60000, 300), match = matchFerry(live, tts);
+  for (const t0 of tts) {
+    const x = match.get(t0);
+    if (x) used.add(x);
+    if (p === 0) out.push({ t: t0, co: v.co, sched: true, ferry: true, rmk: x && x.rmk ? x.rmk : '', dest: '' });
+    else if (x && x.eta) out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: x.rmk || 'Schiff unterwegs', dest: '', boat: x });
+    else out.push({ t: t0 + off * 60000, co: v.co, sched: true, ferry: true, arr: last, rmk: '', dest: '' });
+  }
+  if (p > 0 && live) for (const x of live) if (!used.has(x) && x.eta) out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: x.rmk || 'Schiff unterwegs', dest: '', boat: x });
+  return out.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
+}
 async function etaFor(v, p) {
   const stop = S[v.stops[p]].id;
   const jobs = [];
-  if (isFerry(v)) {
-    const off = p ? rideMin(v, 0, p) : 0;
-    return timetable(v, Date.now() - off * 60000 - 60000, 240).map(t => ({ t: t + off * 60000, co: v.co, sched: true, rmk: '', dest: '' }));
-  }
+  if (isFerry(v)) return ferryEta(v, p);
   if (v.co === 'mtr') jobs.push(mtrRaw(v.route, stop).then(j => {
     const blk = j && j.status !== 0 && j.data && j.data[v.route + '-' + stop];
     if (!blk) return [];
     return (blk[v.b.endsWith('UT') ? 'UP' : 'DOWN'] || []).filter(x => x.time).map(x => ({ t: hkTime(x.time), co: 'mtr', sched: false, rmk: 'Gleis ' + x.plat, dest: stName(x.dest) }));
   }));
-  else if (v.co === 'nlb') jobs.push(nlbRaw(v.nlb, stop).then(d => d.filter(e => e.estimatedArrivalTime).map(e => ({ t: hkTime(e.estimatedArrivalTime), co: 'nlb', sched: e.departed !== '1' || e.noGPS === '1', rmk: '', dest: '' }))));
+  else if (v.co === 'nlb') jobs.push(nlbRaw(v.nlb, stop).then(d => d.filter(e => e.estimatedArrivalTime).map(e => ({ t: hkTime(e.estimatedArrivalTime), co: 'nlb', sched: +e.departed !== 1, rmk: +e.departed === 1 ? '' : 'noch nicht abgefahren', dest: '' }))));
   else if (v.co === 'kmb') jobs.push(kmbList(stop, v.route, v.b, v.st, p + 1, true));
   else {
     jobs.push(ctbRaw(stop, v.route).then(d => bestSeq(d.filter(e => v.b.includes(e.dir)), p + 1).map(e => mkEta(e, 'ctb'))));
@@ -352,7 +408,7 @@ function minsHTML(list) {
 function depRow(v, p, list) {
   const a = list && list[0];
   const d = (a && a.dest) || dest(v);
-  const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + clock(a.t) + (a.rmk ? ' · ' + a.rmk : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
+  const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + (a.arr ? 'Ankunft ' : '') + clock(a.t) + (a.rmk ? ' · ' + esc(a.rmk) : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
   return `<button class="dep" data-route="${v.i}" data-p="${p}">${badge(v)}<span class="to">${esc(d)}${sub ? `<small>${sub}</small>` : ''}</span>${minsHTML(list)}</button>`;
 }
 
@@ -655,6 +711,7 @@ function paintMap(h, spec) {
     if (d.tip) c.bindTooltip(d.tip);
     if (d.fit !== false) pts.push([d.lat, d.lng]);
   }
+  for (const b of spec.boats || []) L.circleMarker([b.lat, b.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#0b4f7c', fillOpacity: 1 }).addTo(grp).bindTooltip(b.tip, { permanent: true, direction: 'top', offset: [0, -8] });
   if (spec.me) L.circleMarker([spec.me.lat, spec.me.lng], { radius: 7, color: '#fff', weight: 3, fillColor: '#2f7bf5', fillOpacity: 1 }).addTo(grp);
   if (spec.center) m.setView(spec.center, spec.zoom || 17);
   else if (pts.length > 1) m.fitBounds(pts, { padding: [24, 24], maxZoom: 17 });
@@ -673,16 +730,30 @@ function openStation(key) {
       const keys = [...new Map(lines.map(l => [l.v.key, l.v])).values()];
       b.innerHTML = `<div class="map" id="stMap"></div><div class="hd"><div class="en">${esc(nm(st))}</div><div class="zh">${esc(nm2(st))}${hubLabel(st)}</div></div>
         <div class="chips" id="stChips"><button class="chip on" data-flt="">Alle</button>${keys.map(v => `<button class="chip" data-flt="${esc(v.key)}">${esc(v.co === 'mtr' ? (MTRL[v.route] || [v.route])[0] : isFerry(v) ? 'Fähre ' + dest(v) : v.route)}</button>`).join('')}</div>
-        <div class="card" id="stDeps"><div class="skel"></div><div class="skel"></div></div><div id="stRest"></div>
-        <div class="small">Grüne Minuten sind live (GPS der Busse, Zugdaten der MTR). „planmäßig“ und „Fahrplan“ heißen: nur Fahrplanzeit.</div>`;
+        <div class="card" id="stDeps"><div class="skel"></div><div class="skel"></div></div><div id="stArr"></div><div id="stRest"></div>
+        <div class="small">Grün heißt live: Busse per GPS, MTR-Zugdaten, Fähren auf dem Wasser mit echter Ankunftszeit. „planmäßig“ und „Fahrplan“ heißen: nur Fahrplanzeit. Fähren fahren nach Fahrplan ab, live wird es, sobald sie abgelegt haben.</div>`;
       const me = here();
       drawMap($('#stMap'), { dots: st.ids.map(i => ({ lat: S[i].lat, lng: S[i].lng, r: 7, tip: nm(S[i]) })), me: me.src === 'demo' ? null : me, center: [st.lat, st.lng], zoom: 17 });
     },
     async update() {
+      if (st.hub === 'ferry') this.arrivals();
       const deps = await stationDeps(st);
       if (!$('#stDeps') || topView() !== this) return;
       this.deps = deps;
       this.paint();
+    },
+    async arrivals() {
+      const rows = [];
+      for (const i of st.ids) for (const [vi, p] of byStop[i]) {
+        const v = R[vi];
+        if (!isFerry(v) || p !== v.stops.length - 1) continue;
+        const list = (await ferryEta(v, p)).filter(e => e.t < Date.now() + 90 * 60000).slice(0, 3);
+        for (const e of list) rows.push({ v, e });
+      }
+      const box = $('#stArr');
+      if (!box || topView() !== this) return;
+      rows.sort((a, b) => a.e.t - b.e.t);
+      box.innerHTML = rows.length ? `<div class="h2">Ankommende Fähren</div><div class="card">${rows.map(({ v, e }) => { const m = mins(e.t); return `<button class="dep" data-route="${v.i}" data-p="${v.stops.length - 1}">${badge(v)}<span class="to">aus ${esc(orig(v))}<small>${e.sched ? 'Fahrplan · ' : '<span class="dot"></span>'}Ankunft ${clock(e.t)}${e.rmk ? ' · ' + esc(e.rmk) : ''}</small></span><div class="mins"><b class="${e.sched ? '' : 'live'}">${m <= 0 ? 'jetzt' : m + ' Min'}</b></div></button>`; }).join('')}</div>` : '';
     },
     paint() {
       const deps = this.deps || [], box = $('#stDeps');
@@ -738,11 +809,13 @@ function openRoute(vi, p) {
         <div class="hd">${badge(v)} <span class="en" style="font-size:18px">&nbsp;→ ${esc(dest(v))}</span><div class="zh">ab ${esc(orig(v))}</div></div>
         ${variants.length > 1 ? `<div class="chips">${variants.map(x => `<button class="chip${x === v ? ' on' : ''}" data-var="${x.i}">→ ${esc(dest(x))}${x.st > 1 && isBus(x) ? ' · Sonderfahrt' : ''}</button>`).join('')}</div>` : ''}
         <div class="facts">${facts.map(f => `<span>${f}</span>`).join('')}</div>
+        ${isFerry(v) ? '<div class="small" id="rtLive" style="padding:0 4px 10px;font-size:14px">Live-Daten werden geladen …</div>' : ''}
         <div class="card sl" id="rtStops" style="--lc:${lineColor(v)}">${v.stops.map((s, k) => this.stopHTML(k)).join('')}</div>
         <div class="small">Tippe auf eine Haltestelle für die nächsten Abfahrten.</div>`;
       const pts = v.stops.map(s => [S[s].lat, S[s].lng]), col = lineColor(v);
       const spec = { lines: [{ pts, color: col }], dots: v.stops.map((s, k) => ({ lat: S[s].lat, lng: S[s].lng, r: k === this.focus ? 8 : 4, fill: k === this.focus ? '#2f7bf5' : '#fff', stroke: k === this.focus ? '#fff' : col, tip: (k + 1) + '. ' + nm(S[s]) })), me: me.src === 'demo' ? null : me };
-      drawMap($('#rtMap'), spec);
+      this.spec = spec; this.h = null;
+      drawMap($('#rtMap'), spec).then(h => { this.h = h; if (isFerry(v)) this.boats(); });
       if (this.focus != null) setTimeout(() => { const el = document.querySelector(`#rtStops [data-stop="${this.focus}"]`); if (el) el.scrollIntoView({ block: 'center' }); }, 300);
     },
     stopHTML(k) {
@@ -750,7 +823,19 @@ function openRoute(vi, p) {
       return `<button class="s${k === this.meStop ? ' me' : ''}" data-stop="${k}"><span class="tx">${esc(nm(s))}<small>${esc(nm2(s))}${k === this.meStop ? ' · in deiner Nähe' : ''}</small></span><span class="q">${last ? 'Endstation' : ''}</span></button>` +
         (this.open.has(k) && !last ? `<div class="eta" id="eta${k}"><span class="small" style="padding:0">lädt …</span></div>` : '');
     },
-    async update() { for (const k of this.open) this.fillEta(k); },
+    async update() { for (const k of this.open) this.fillEta(k); if (isFerry(this.v)) this.boats(); },
+    async boats() {
+      const v = this.v;
+      let live = null;
+      try { live = await ferryLive(v); } catch (e) { live = null; }
+      if (topView() !== this || this.v !== v) return;
+      const box = $('#rtLive');
+      const sail = (live || []).filter(x => x.eta && x.eta > Date.now() - 60000);
+      if (box) box.innerHTML = live === null ? (v.co === 'fortuneferry' ? 'Für diese Fähre gibt es keine Live-Daten, nur den Fahrplan.' : 'Live-Daten der Fähre gerade nicht erreichbar.')
+        : sail.length ? sail.map(x => `<span class="live">● live</span> ${x.vessel ? esc(x.vessel) + ' · ' : ''}${x.dep ? 'ab ' + clock(x.dep) + ' · ' : ''}Ankunft <b>${clock(x.eta)}</b>${x.rmk ? ' · ' + esc(x.rmk) : ''}`).join('<br>')
+        : 'Gerade ist keine Fähre dieser Linie unterwegs.';
+      if (this.h) paintMap(this.h, { ...this.spec, boats: sail.filter(x => x.lat && x.lng).map(x => ({ lat: x.lat, lng: x.lng, tip: (x.vessel ? x.vessel + ' · ' : '') + 'an ' + clock(x.eta) })) });
+    },
     async fillEta(k) {
       const list = await etaFor(this.v, k), el = document.getElementById('eta' + k);
       if (!el || topView() !== this) return;
@@ -1069,6 +1154,13 @@ async function refine(t) {
     if (n === 0) t.e1 = e;
     if (e && !e.length && !isFerry(L.v)) t.noBus = true;
     L.dep = nx ? nx.t : ready + L.wait * 60000;
+    if (isFerry(L.v)) {
+      let live = null;
+      try { live = await ferryLive(L.v); } catch (e) { live = null; }
+      const x = live && live.filter(l => l.dep && l.eta && Math.abs(l.dep - L.dep) <= 480000).sort((a, b) => Math.abs(a.dep - L.dep) - Math.abs(b.dep - L.dep))[0];
+      if (x) { L.ride = Math.max(1, (x.eta - L.dep) / 60000); L.live = true; L.boat = x; }
+      else if (L.p === 0 && L.k === L.v.stops.length - 1) L.ride = rideMin(L.v, L.p, L.k);
+    }
     x = L.dep + L.ride * 60000;
   }
   t.live1 = t.legs[0].live;
