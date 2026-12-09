@@ -261,12 +261,14 @@ function ferryLive(v) {
       eta: hhmmNear(x.eta || x.ETA || x.Eta, now),
       lat: +x.lat || +x.Lat || null, lng: +x.lng || +x.Lng || null,
       rmk: String((zh ? (x.rmk_tc || x.Remark_TC) : (x.rmk_en || x.Remark_EN)) || '').trim(),
-      vessel: x.vesselcode || ''
+      vessel: x.vesselcode || '',
+      fast: /H$/.test(x.routecode || '') // Sun Ferry: Routencode mit H = Schnellfähre
     })).filter(x => x.eta || x.dep);
     for (const x of list) if (x.dep && x.eta && x.eta > x.dep) { const m = (x.eta - x.dep) / 60000; if (m > 5 && m < 120) ferryDur.set(v.key + '|' + v.b, m); }
     return list;
   }), 30000);
 }
+const boatText = x => x.rmk || ((x.fast ? 'Schnellfähre' : 'Fähre') + ' unterwegs' + (x.vessel ? ' (' + x.vessel + ')' : ''));
 /* Live-Fahrt der passenden Fahrplan-Abfahrt zuordnen (nächste Abfahrt, höchstens 8 Min daneben) */
 function matchFerry(live, tts) {
   const m = new Map();
@@ -288,10 +290,17 @@ async function ferryEta(v, p) {
     const x = match.get(t0);
     if (x) used.add(x);
     if (p === 0) out.push({ t: t0, co: v.co, sched: true, ferry: true, rmk: x && x.rmk ? x.rmk : '', dest: '' });
-    else if (x && x.eta) out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: x.rmk || 'Schiff unterwegs', dest: '', boat: x });
-    else out.push({ t: t0 + off * 60000, co: v.co, sched: true, ferry: true, arr: last, rmk: '', dest: '' });
+    else if (x && x.eta) out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: boatText(x), dest: '', boat: x });
+    else out.push({ t: t0 + off * 60000, co: v.co, sched: true, ferry: true, arr: last, rmk: '', dest: '', t0 });
   }
-  if (p > 0 && live) for (const x of live) if (!used.has(x) && x.eta) out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: x.rmk || 'Schiff unterwegs', dest: '', boat: x });
+  if (p > 0 && live) for (const x of live) {
+    if (used.has(x) || !x.eta) continue;
+    // Live-Fahrt ohne Abfahrtszeit (z. B. HKKF): die schon abgefahrene Fahrplan-Fahrt mit der nächsten Ankunft ersetzen
+    let rep = -1;
+    out.forEach((e, n) => { if (e.sched && e.t0 != null && e.t0 < now && Math.abs(e.t - x.eta) < 25 * 60000 && (rep < 0 || Math.abs(e.t - x.eta) < Math.abs(out[rep].t - x.eta))) rep = n; });
+    if (rep >= 0) out.splice(rep, 1);
+    out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: boatText(x), dest: '', boat: x });
+  }
   return out.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
 }
 async function etaFor(v, p) {
@@ -832,7 +841,7 @@ function openRoute(vi, p) {
       const box = $('#rtLive');
       const sail = (live || []).filter(x => x.eta && x.eta > Date.now() - 60000);
       if (box) box.innerHTML = live === null ? (v.co === 'fortuneferry' ? 'Für diese Fähre gibt es keine Live-Daten, nur den Fahrplan.' : 'Live-Daten der Fähre gerade nicht erreichbar.')
-        : sail.length ? sail.map(x => `<span class="live">● live</span> ${x.vessel ? esc(x.vessel) + ' · ' : ''}${x.dep ? 'ab ' + clock(x.dep) + ' · ' : ''}Ankunft <b>${clock(x.eta)}</b>${x.rmk ? ' · ' + esc(x.rmk) : ''}`).join('<br>')
+        : sail.length ? sail.map(x => `<span class="live">● live</span> ${x.fast ? 'Schnellfähre ' : ''}${x.vessel ? esc(x.vessel) + ' · ' : ''}${x.dep ? 'ab ' + clock(x.dep) + ' · ' : ''}Ankunft <b>${clock(x.eta)}</b>${x.rmk ? ' · ' + esc(x.rmk) : ''}`).join('<br>')
         : 'Gerade ist keine Fähre dieser Linie unterwegs.';
       if (this.h) paintMap(this.h, { ...this.spec, boats: sail.filter(x => x.lat && x.lng).map(x => ({ lat: x.lat, lng: x.lng, tip: (x.vessel ? x.vessel + ' · ' : '') + 'an ' + clock(x.eta) })) });
     },
