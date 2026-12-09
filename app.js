@@ -851,6 +851,13 @@ function serviceText(v) {
 }
 
 /* ---------- Linien-Ansicht ---------- */
+/* Offizielle Sun-Ferry-Seite mit Spalte „Ferry Status“ (z. B. „Sailing“ für bestätigte Abfahrten) */
+function sunLink(v) {
+  if (v.co !== 'sunferry' || !/^[A-Z]{4}$/.test(v.route)) return '';
+  const d = new Date(Date.now() + H8), date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`, time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  const url = `https://www.sunferry.com.hk/en/route-and-fare?origin=${v.route.slice(0, 2)}&destination=${v.route.slice(2)}&departure_date=${date}&departure_time=${encodeURIComponent(time)}&vessel_type=any`;
+  return `<div class="small" style="padding:0 4px 12px;font-size:14px"><a href="${esc(url)}" target="_blank" rel="noopener" style="color:var(--act);font-weight:600">Status bei Sun Ferry ansehen</a> · dort steht „Sailing“, wenn eine Abfahrt bestätigt ist.</div>`;
+}
 const routeTitle = v => v.co === 'mtr' ? (MTRL[v.route] || [v.route])[0] : isFerry(v) ? 'Fähre' : 'Linie ' + v.route;
 function openRoute(vi, p) {
   const v0 = R[vi];
@@ -882,6 +889,7 @@ function openRoute(vi, p) {
         ${variants.length > 1 ? `<div class="chips">${variants.map(x => `<button class="chip${x === v ? ' on' : ''}" data-var="${x.i}">→ ${esc(dest(x))}${x.st > 1 && isBus(x) ? ' · Sonderfahrt' : ''}</button>`).join('')}</div>` : ''}
         <div class="facts">${facts.map(f => `<span>${f}</span>`).join('')}</div>
         ${isFerry(v) ? '<div class="small" id="rtLive" style="padding:0 4px 10px;font-size:14px">Live-Daten werden geladen …</div>' : ''}
+        ${sunLink(v)}
         <div class="card sl" id="rtStops" style="--lc:${lineColor(v)}">${v.stops.map((s, k) => this.stopHTML(k)).join('')}</div>
         <div class="small">Tippe auf eine Haltestelle für die nächsten Abfahrten.</div>`;
       const pts = v.stops.map(s => [S[s].lat, S[s].lng]), col = lineColor(v);
