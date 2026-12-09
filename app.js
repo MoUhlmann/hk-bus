@@ -339,21 +339,18 @@ async function incomingBoats(v) {
   }
   return out.sort((a, b) => a.eta - b.eta);
 }
-/* Ankommende Fähre der nächsten Abfahrt zuordnen: bestätigt die Abfahrt live und zeigt Verspätung */
+/* Fähre, die gerade zum Abfahrtsanleger unterwegs ist, an die erste Abfahrt hängen, die sie schaffen kann.
+   Die Abfahrtszeit bleibt der Fahrplan: welches Schiff welche Fahrt übernimmt, meldet Sun Ferry nicht
+   (Gegenprobe 9.12.: die 17:20 ab Central fuhr nicht mit dem Schiff, das erst 17:27 ankam). */
 async function assignIncoming(v, deps, now) {
   const inc = await incomingBoats(v);
   if (!inc.length) return;
-  const up = deps.filter(e => e.t > now - 30000 && e.t < now + 120 * 60000).sort((a, b) => a.t - b.t);
-  let j = 0;
-  for (const e of up) {
-    while (j < inc.length && inc[j].eta < e.t - 75 * 60000) j++;
-    const b = inc[j];
-    if (!b || b.eta > e.t + 25 * 60000) continue;
-    j++;
-    e.sched = false; e.incoming = b; e.plan = e.t;
-    const who = (b.fast ? 'Schnellfähre' : 'Fähre') + (b.vessel ? ' ' + b.vessel : '');
-    if (b.eta + 2 * 60000 > e.t) { e.t = b.eta + 4 * 60000; e.late = true; e.rmk = `verspätet: ${who} kommt erst ${clock(b.eta)} an (Plan ${clock(e.plan)})`; }
-    else e.rmk = `${who} unterwegs hierher, Ankunft ${clock(b.eta)}`;
+  const up = deps.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
+  for (const b of inc) {
+    const e = up.find(d => !d.incoming && d.t >= b.eta + 3 * 60000 && d.t <= b.eta + 90 * 60000);
+    if (!e) continue;
+    e.incoming = b;
+    e.rmk = (b.fast ? 'Schnellfähre' : 'Fähre') + (b.vessel ? ' ' + b.vessel : '') + ' kommt ' + clock(b.eta) + ' an';
   }
 }
 async function etaFor(v, p) {
@@ -465,12 +462,12 @@ function minsHTML(list) {
   const a = list[0], m = mins(a.t);
   const main = m <= 0 ? 'jetzt' : m + ' Min';
   const sub = list[1] ? 'dann ' + Math.max(0, mins(list[1].t)) + (list[2] ? ', ' + Math.max(0, mins(list[2].t)) : '') : '';
-  return `<div class="mins"><b class="${a.late ? 'late' : a.sched ? '' : 'live'}">${main}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  return `<div class="mins"><b class="${a.sched ? '' : 'live'}">${main}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 }
 function depRow(v, p, list) {
   const a = list && list[0];
   const d = (a && a.dest) || dest(v);
-  const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + (a.arr ? 'Ankunft ' : a.incoming ? 'Abfahrt ' : '') + clock(a.t) + (a.rmk ? ' · ' + esc(a.rmk) : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
+  const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + (a.arr ? 'Ankunft ' : '') + clock(a.t) + (a.rmk ? ' · ' + (a.incoming ? '<span class="dot"></span>' : '') + esc(a.rmk) : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
   return `<button class="dep" data-route="${v.i}" data-p="${p}">${badge(v)}<span class="to">${esc(d)}${sub ? `<small>${sub}</small>` : ''}</span>${minsHTML(list)}</button>`;
 }
 
@@ -792,7 +789,7 @@ function openStation(key) {
       const keys = [...new Map(lines.map(l => [l.v.key, l.v])).values()];
       b.innerHTML = `<div class="map" id="stMap"></div><div class="hd"><div class="en">${esc(nm(st))}</div><div class="zh">${esc(nm2(st))}${hubLabel(st)}</div></div>
         <div class="chips" id="stChips"><button class="chip on" data-flt="">Alle</button>${keys.map(v => `<button class="chip" data-flt="${esc(v.key)}">${esc(v.co === 'mtr' ? (MTRL[v.route] || [v.route])[0] : isFerry(v) ? 'Fähre ' + dest(v) : v.route)}</button>`).join('')}</div>
-        <div class="card" id="stDeps"><div class="skel"></div><div class="skel"></div></div><div id="stArr"></div><div id="stRest"></div>
+        <div id="stArr"></div><div class="card" id="stDeps"><div class="skel"></div><div class="skel"></div></div><div id="stRest"></div>
         <div class="small">Grün heißt live: Busse per GPS, MTR-Zugdaten, Fähren auf dem Wasser mit echter Ankunftszeit. „planmäßig“ und „Fahrplan“ heißen: nur Fahrplanzeit. Fähren fahren nach Fahrplan ab, live wird es, sobald sie abgelegt haben.</div>`;
       const me = here();
       drawMap($('#stMap'), { dots: st.ids.map(i => ({ lat: S[i].lat, lng: S[i].lng, r: 7, tip: nm(S[i]) })), me: me.src === 'demo' ? null : me, center: [st.lat, st.lng], zoom: 17 });
@@ -815,7 +812,7 @@ function openStation(key) {
       const box = $('#stArr');
       if (!box || topView() !== this) return;
       rows.sort((a, b) => a.e.t - b.e.t);
-      box.innerHTML = rows.length ? `<div class="h2">Ankommende Fähren</div><div class="card">${rows.map(({ v, e }) => { const m = mins(e.t); return `<button class="dep" data-route="${v.i}" data-p="${v.stops.length - 1}">${badge(v)}<span class="to">aus ${esc(orig(v))}<small>${e.sched ? 'Fahrplan · ' : '<span class="dot"></span>'}Ankunft ${clock(e.t)}${e.rmk ? ' · ' + esc(e.rmk) : ''}</small></span><div class="mins"><b class="${e.sched ? '' : 'live'}">${m <= 0 ? 'jetzt' : m + ' Min'}</b></div></button>`; }).join('')}</div>` : '';
+      box.innerHTML = rows.length ? `<div class="h2">Unterwegs hierher</div><div class="card">${rows.map(({ v, e }) => { const m = mins(e.t); return `<button class="dep" data-route="${v.i}" data-p="${v.stops.length - 1}">${badge(v)}<span class="to">aus ${esc(orig(v))}<small>${e.sched ? 'Fahrplan · ' : '<span class="dot"></span>'}Ankunft ${clock(e.t)}${e.rmk ? ' · ' + esc(e.rmk) : ''}</small></span><div class="mins"><b class="${e.sched ? '' : 'live'}">${m <= 0 ? 'jetzt' : m + ' Min'}</b></div></button>`; }).join('')}</div><div class="h2">Abfahrten</div>` : '';
     },
     paint() {
       const deps = this.deps || [], box = $('#stDeps');
@@ -1216,6 +1213,7 @@ async function refine(t) {
     const e = await etaFor(L.v, L.p);
     const nx = e && e.find(z => z.t >= ready);
     L.live = nx ? !nx.sched : false;
+    L.inc = nx && nx.incoming ? nx.rmk : '';
     L.known = !!nx;
     if (n === 0) t.e1 = e;
     if (e && !e.length && !isFerry(L.v)) t.noBus = true;
@@ -1309,7 +1307,7 @@ function tripHTML(t) {
     if (n) h += walkSeg(L.tw.w, L.tw.d, 'Umstieg') || '<div class="seg walk">Umstieg an derselben Haltestelle</div>';
     h += `<div class="p"><span class="tm">${clock(L.dep)}</span><div class="en">${esc(nm(a))}</div><small>${esc(nm2(a))}</small></div>`;
     h += `<div class="seg" style="border-left-color:${lineColor(L.v)}"><button class="lg" data-route="${L.v.i}" data-p="${L.p}">${badge(L.v)}<span>→ ${esc(dest(L.v))}<small style="display:block;color:var(--mut);font-weight:400">${esc(opName(L.v))}</small></span></button>
-      <div class="small" style="padding:6px 0 2px">${L.live ? '<span class="live">● live</span> ' : isFerry(L.v) ? 'Fahrplan · ' : 'geschätzt · '}Abfahrt ${clock(L.dep)}${fareAt(L.v, L.p) ? ' · ' + money(fareAt(L.v, L.p)) : ''}</div>
+      <div class="small" style="padding:6px 0 2px">${L.live ? '<span class="live">● live</span> ' : isFerry(L.v) ? 'Fahrplan · ' : 'geschätzt · '}Abfahrt ${clock(L.dep)}${fareAt(L.v, L.p) ? ' · ' + money(fareAt(L.v, L.p)) : ''}${L.inc ? `<br><span class="live">●</span> ${esc(L.inc)}` : ''}</div>
       ${between.length ? `<details><summary>${between.length} Zwischenhalt${between.length === 1 ? '' : 'e'} · ca. ${Math.round(L.ride)} Min</summary><ol>${between.map(s => `<li>${esc(nm(S[s]))}</li>`).join('')}</ol></details>` : `<div class="small">ca. ${Math.round(L.ride)} Min</div>`}</div>`;
     h += `<div class="p"><span class="tm">${clock(arr)}</span><div class="en">${esc(nm(z))}</div><small>Aussteigen · ${esc(nm2(z))}</small></div>`;
   });

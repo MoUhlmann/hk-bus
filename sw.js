@@ -1,5 +1,5 @@
 // Offline-Speicher für die App selbst. Live-Daten gehen immer direkt ins Netz.
-const APP_VER = 'app-9';
+const APP_VER = 'app-10';
 const DATA_VER = '20261209';
 const CACHE = 'hkbus-' + APP_VER + '-' + DATA_VER;
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'data/hk.json', 'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
