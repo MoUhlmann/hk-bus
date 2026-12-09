@@ -1,8 +1,8 @@
 // Offline-Speicher für die App selbst. Live-Daten gehen immer direkt ins Netz.
-const APP_VER = 'app-7';
+const APP_VER = 'app-8';
 const DATA_VER = '20261209';
 const CACHE = 'hkbus-' + APP_VER + '-' + DATA_VER;
-const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'data/hk.json', 'icons/icon-192.png', 'icons/icon-512.png'];
+const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'data/hk.json', 'vendor/leaflet.js', 'vendor/leaflet.css', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const LIBS = 'https://cdnjs.cloudflare.com/';
 
 self.addEventListener('install', e => {
@@ -28,7 +28,7 @@ self.addEventListener('fetch', e => {
   }
   // übrige eigene Dateien: erst Netz (damit Updates ankommen), sonst Speicher
   if (url.startsWith(self.registration.scope)) {
-    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).catch(() => fetch(e.request)).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
       return r;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));

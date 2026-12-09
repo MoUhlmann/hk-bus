@@ -195,10 +195,26 @@ const fareAt = (v, p) => Array.isArray(v.fare) ? (v.fare[p] ?? v.fare[v.fare.len
 let active = 0; const queue = [];
 function pump() { while (active < 6 && queue.length) { const [fn, ok, no] = queue.shift(); active++; fn().then(ok, no).finally(() => { active--; pump(); }); } }
 const limit = fn => new Promise((ok, no) => { queue.push([fn, ok, no]); pump(); });
+/* iPhone/Safari (alle iPhone-Browser nutzen WebKit): Bei cache:'no-store' schickt Safari zusätzliche Kopfzeilen,
+   die Citybus, NLB, MTR, Sun Ferry und HKKF ablehnen (geprüft am 9.12.2026). Deshalb dort normal abrufen und
+   mit Zeitstempel in der Adresse dafür sorgen, dass keine alten Zeiten aus dem Zwischenspeicher kommen.
+   KMB beantwortet die Safari-Anfrage korrekt, speichert aber 5 Min zwischen: dort no-store. */
+const UA = navigator.userAgent || '';
+const WEBKIT = (/Safari\//.test(UA) && !/Chrome\/|Chromium\/|Edg\//.test(UA)) || /iPhone|iPad|iPod/.test(UA) || LS.get('wk', 0) === 1;
+const EMULATE_SAFARI = LS.get('wk', 0) === 1; // nur zum Testen am PC: verhält sich wie Safari
+function fetchPlan(url) {
+  const kmb = /data\.etabus\.gov\.hk/.test(url), live = /rt\.data\.gov\.hk|sunferry\.com\.hk|hkkfeta\.com/.test(url);
+  if (!WEBKIT) return { url, opt: { cache: 'no-store' } };
+  if (kmb) return { url, opt: { cache: 'no-store' } };
+  if (live) return { url: url + (url.includes('?') ? '&' : '?') + '_t=' + Math.floor(Date.now() / 15000), opt: {} };
+  return { url, opt: {} };
+}
 function getJSON(url, ms = 10000) {
   return limit(async () => {
     const ac = new AbortController(), h = setTimeout(() => ac.abort(), ms);
-    try { const r = await fetch(url, { cache: 'no-store', signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+    const plan = fetchPlan(url), opt = { ...plan.opt, signal: ac.signal };
+    if (EMULATE_SAFARI && opt.cache === 'no-store') opt.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
+    try { const r = await fetch(plan.url, opt); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
     finally { clearTimeout(h); }
   });
 }
@@ -693,8 +709,8 @@ let leafletP = null;
 function leaflet() {
   if (window.L) return Promise.resolve(window.L);
   if (!leafletP) leafletP = new Promise((ok, no) => {
-    const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'; document.head.appendChild(c);
-    const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js'; s.onload = () => ok(window.L); s.onerror = () => { leafletP = null; no(); }; document.head.appendChild(s);
+    const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'vendor/leaflet.css'; document.head.appendChild(c);
+    const s = document.createElement('script'); s.src = 'vendor/leaflet.js'; s.onload = () => ok(window.L); s.onerror = () => { leafletP = null; no(); }; document.head.appendChild(s);
   });
   return leafletP;
 }
@@ -1401,6 +1417,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ca
   startGeo();
   if (linked) runTrip();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.__hkb = { S, R, ROUTES, plan, hk80, etaFor, stationsNear, byStop, rideMin, waitMin, service, candStops, timetable };
+  window.__hkb = { S, R, ROUTES, plan, hk80, etaFor, stationsNear, byStop, rideMin, waitMin, service, candStops, timetable, WEBKIT, fetchPlan };
 })();
 }
