@@ -300,6 +300,7 @@ function matchFerry(live, tts) {
    nach 2,5 s mit dem Fahrplan weiter, die Live-Daten kommen beim nächsten Auffrischen dazu */
 const soon = (p, ms) => Promise.race([p.catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
 async function ferryEta(v, p) {
+  const incP = p === 0 ? incomingBoats(v) : null; // gleichzeitig abfragen, nicht nacheinander
   const live = await soon(ferryLive(v), 2500);
   const now = Date.now(), last = p === v.stops.length - 1;
   const off = p ? rideMin(v, 0, p) : 0, out = [], used = new Set();
@@ -321,7 +322,7 @@ async function ferryEta(v, p) {
     if (rep >= 0) out.splice(rep, 1);
     out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: boatText(x), dest: '', boat: x });
   }
-  if (p === 0) await assignIncoming(v, out, now);
+  if (p === 0) assignIncoming(out, now, await incP);
   const res = out.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
   res.liveOk = live !== null || v.co === 'fortuneferry';
   return res;
@@ -348,9 +349,8 @@ async function incomingBoats(v) {
 /* Fähre, die gerade zum Abfahrtsanleger unterwegs ist, an die erste Abfahrt hängen, die sie schaffen kann.
    Die Abfahrtszeit bleibt der Fahrplan: welches Schiff welche Fahrt übernimmt, meldet Sun Ferry nicht
    (Gegenprobe 9.12.: die 17:20 ab Central fuhr nicht mit dem Schiff, das erst 17:27 ankam). */
-async function assignIncoming(v, deps, now) {
-  const inc = await incomingBoats(v);
-  if (!inc.length) return;
+function assignIncoming(deps, now, inc) {
+  if (!inc || !inc.length) return;
   const up = deps.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
   for (const b of inc) {
     const e = up.find(d => !d.incoming && d.t >= b.eta + 3 * 60000 && d.t <= b.eta + 90 * 60000);
@@ -811,10 +811,12 @@ function openStation(key) {
       const rows = [];
       let fail = false;
       this.nextPlan = null;
+      const jobs = [];
       for (const i of st.ids) for (const [vi, p] of byStop[i]) {
         const v = R[vi];
-        if (!isFerry(v) || p !== v.stops.length - 1) continue;
-        const list = await ferryEta(v, p);
+        if (isFerry(v) && p === v.stops.length - 1) jobs.push(ferryEta(v, p).then(list => ({ v, list })));
+      }
+      for (const { v, list } of await Promise.all(jobs)) {
         if (list.liveOk === false && v.co !== 'fortuneferry') fail = true;
         for (const e of list.filter(e => !e.sched)) rows.push({ v, e });
         const nx = list.find(e => e.sched);
