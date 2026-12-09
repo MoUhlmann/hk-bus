@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HK Bus</title>
+<meta name="description" content="Citybus Hongkong: Abfahrten in der Nähe, Verbindungen und Linien mit Live-Daten.">
+<meta name="theme-color" content="#16181b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+/* VOICE  sachlich, schnell, wie Öffi: Listen, Linien-Plaketten, große Minuten
+   IDEA   Abfahrtstafel an der Haltestelle, Citybus-Gelb als Signalfarbe
+   COLOUR neutraler Grund, Gelb #ffc72c für Linien und Hauptaktion, Grün für "live"
+   TYPE   Systemschrift (Roboto auf Pixel), Ziffern tabellarisch
+   LAYOUT App-Leiste oben, drei Reiter unten, Detailseiten schieben sich darüber */
+:root{color-scheme:light dark;
+ --bg:#f2f3f5;--card:#fff;--ink:#15171a;--mut:#646b75;--line:#e2e4e8;--soft:#f6f7f9;
+ --y:#ffc72c;--yk:#1a1400;--live:#14883e;--warn:#b54708;--act:#1f5fd1;--nite:#23306b;--air:#0d6b73;--kmb:#d7261e;
+ --sh:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04)}
+@media (prefers-color-scheme:dark){:root{
+ --bg:#0e0f11;--card:#191b1f;--ink:#eceef1;--mut:#9aa1ab;--line:#2a2d33;--soft:#212429;
+ --live:#4cd07d;--warn:#f0a35e;--act:#7fb0ff;--nite:#3a4aa0;--air:#16909a;--sh:none}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Roboto","Segoe UI",sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.app{position:fixed;inset:0;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar h1{flex:1;margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+.ib{width:44px;height:44px;display:grid;place-items:center;border-radius:12px}
+.ib:active{background:var(--soft)}
+.ib svg{width:24px;height:24px}
+main{flex:1;overflow:auto;overscroll-behavior:contain}
+.tab{display:none;padding:12px 12px 24px}
+.tab.on{display:block}
+.tabs{display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabs button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 10px;font-size:12px;color:var(--mut);font-weight:600}
+.tabs svg{width:24px;height:24px}
+.tabs button.on{color:var(--ink)}
+.tabs button.on .pill{background:var(--y);color:var(--yk)}
+.pill{display:grid;place-items:center;width:56px;height:30px;border-radius:15px}
+</style>
+<div class="app">
+ <header class="bar">
+  <h1 id="title">Abfahrten</h1>
+  <button class="ib" id="btnLoc" aria-label="Standort aktualisieren"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5"/></svg></button>
+  <button class="ib" id="btnInfo" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
+ </header>
+
+ <main id="main">
+<style>
+.search{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 12px;height:48px;box-shadow:var(--sh)}
+.search svg{width:20px;height:20px;color:var(--mut);flex:none}
+.search input{flex:1;border:0;background:none;outline:none;font-size:16px;height:100%}
+.search:focus-within{border-color:var(--act)}
+.where{display:flex;align-items:center;gap:8px;margin:12px 4px 4px;font-size:14px;color:var(--mut)}
+.where b{color:var(--ink);font-weight:600}
+.where span{flex:1}.where svg{flex:none}
+.where button{flex:none;margin-left:auto;color:var(--act);font-weight:600;padding:8px 4px;white-space:nowrap}
+.h2{font-size:13px;font-weight:700;color:var(--mut);margin:18px 6px 8px;text-transform:none}
+.card{background:var(--card);border-radius:16px;box-shadow:var(--sh);margin-bottom:10px;overflow:hidden;border:1px solid var(--line)}
+.st{display:flex;align-items:flex-start;gap:10px;padding:12px 8px 8px 14px}
+.st .nm{flex:1}
+.st .en{font-weight:700;font-size:16px;line-height:1.25}
+.st .zh{font-size:13px;color:var(--mut)}
+.st .ds{font-size:13px;color:var(--mut);white-space:nowrap;padding-top:2px}
+.star{width:40px;height:40px;display:grid;place-items:center;color:var(--mut);margin-top:-8px}
+.star svg{width:22px;height:22px}
+.star.on{color:#e6a700}
+.star.on svg{fill:currentColor}
+.dep{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 14px;border-top:1px solid var(--line);width:100%;text-align:left;min-height:48px}
+.dep:active,.row:active{background:var(--soft)}
+.dep .to{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.dep .to small{display:block;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mins{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.15}
+.mins b{font-size:18px;font-weight:700}
+.mins b.live{color:var(--live)}
+.mins small{display:block;font-size:12px;color:var(--mut)}
+.more{display:block;width:100%;padding:11px 14px;border-top:1px solid var(--line);color:var(--act);font-weight:600;font-size:14px;text-align:left}
+.rb{display:inline-flex;align-items:center;justify-content:center;min-width:46px;height:28px;padding:0 7px;border-radius:7px;background:var(--y);color:var(--yk);font-weight:800;font-size:15px;letter-spacing:-.01em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rb.n{background:var(--nite);color:#fff}
+.rb.a{background:var(--air);color:#fff}
+.rb.j{background:linear-gradient(90deg,var(--kmb) 0 5px,var(--y) 5px)}
+.rb.j.n{background:linear-gradient(90deg,var(--kmb) 0 5px,var(--nite) 5px)}
+.rb.j.a{background:linear-gradient(90deg,var(--kmb) 0 5px,var(--air) 5px)}
+.rb.sm{min-width:38px;height:24px;font-size:13px;border-radius:6px}
+.note{padding:12px 14px;color:var(--mut);font-size:14px}
+.empty{padding:28px 16px;text-align:center;color:var(--mut)}
+.empty b{display:block;color:var(--ink);font-size:17px;margin-bottom:4px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 20px;border-radius:14px;background:var(--y);color:var(--yk);font-weight:700}
+.btn.ghost{background:var(--soft);color:var(--ink)}
+.skel{height:14px;border-radius:7px;background:var(--soft);margin:14px;animation:pulse 1.2s infinite alternate}
+@keyframes pulse{to{opacity:.4}}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--live);margin-right:5px;vertical-align:1px}
+</style>
+  <section class="tab on" id="tab-near">
+   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="nearQ" type="search" placeholder="Haltestelle suchen" autocomplete="off" enterkeyhint="search"></label>
+   <div id="nearResults"></div>
+   <div id="nearBody"><div class="skel"></div><div class="skel"></div></div>
+  </section>
+
+<style>
+.od{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh)}
+.od button.f{display:flex;align-items:center;gap:12px;width:100%;height:56px;padding:0 56px 0 14px;text-align:left}
+.od button.f+button.f{border-top:1px solid var(--line)}
+.od .k{width:42px;font-size:13px;color:var(--mut);flex:none}
+.od .v{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.od .v.ph{color:var(--mut);font-weight:400}
+.swap{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--soft)}
+.swap svg{width:22px;height:22px}
+.go{width:100%;margin-top:12px}
+.trip{display:block;width:100%;text-align:left;padding:12px 14px}
+.trip .t1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.trip .tm{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.trip .du{margin-left:auto;font-weight:700;white-space:nowrap}
+.legs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0 6px}
+.legs .w{display:inline-flex;align-items:center;gap:2px;font-size:13px;color:var(--mut);white-space:nowrap}
+.legs .w svg{width:16px;height:16px}
+.legs .ar{color:var(--mut);font-size:12px}
+.trip .t3{font-size:13px;color:var(--mut)}
+.trip .t3 b{color:var(--live);font-weight:600}
+</style>
+  <section class="tab" id="tab-trip">
+   <div class="od">
+    <button class="f" id="fFrom"><span class="k">Von</span><span class="v" id="vFrom">Mein Standort</span></button>
+    <button class="f" id="fTo"><span class="k">Nach</span><span class="v ph" id="vTo">Ziel suchen</span></button>
+    <button class="swap" id="btnSwap" aria-label="Start und Ziel tauschen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button>
+   </div>
+   <button class="btn go" id="btnGo">Verbindungen suchen</button>
+   <div id="tripBody"></div>
+  </section>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px;margin-top:12px}
+.grid .rb{height:44px;font-size:16px;border-radius:10px;width:100%}
+.row{display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;text-align:left;min-height:56px;border-top:1px solid var(--line)}
+.card .row:first-child{border-top:0}
+.row .tx{flex:1;min-width:0}
+.row .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .tx small{color:var(--mut);font-size:13px}
+</style>
+  <section class="tab" id="tab-lines">
+   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lineQ" type="search" placeholder="Linie, z. B. 6, A11, N8" autocomplete="off" autocapitalize="characters" enterkeyhint="search"></label>
+   <div id="lineBody"></div>
+  </section>
+ </main>
+
+ <nav class="tabs">
+  <button class="on" data-tab="near"><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>Abfahrten</button>
+  <button data-tab="trip"><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H16a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h7.5"/></svg></span>Verbindung</button>
+  <button data-tab="lines"><span class="pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="3" width="15" height="15" rx="3"/><path d="M4.5 11h15M8 21v-3M16 21v-3"/><circle cx="8.5" cy="14.5" r=".8" fill="currentColor"/><circle cx="15.5" cy="14.5" r=".8" fill="currentColor"/></svg></span>Linien</button>
+ </nav>
+</div>
+
+<style>
+.sheet{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;transform:translateX(100%);transition:transform .22s ease;visibility:hidden}
+.sheet.on{transform:none;visibility:visible}
+.sheet .body{flex:1;overflow:auto;padding:0 12px 28px;overscroll-behavior:contain}
+.sheet .bar h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map{height:210px;margin:0 -12px 12px;background:var(--soft);position:relative;z-index:0}
+.map.tall{height:260px}
+.leaflet-container{background:var(--soft)!important;font:inherit}
+@media (prefers-color-scheme:dark){.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}.leaflet-container .leaflet-control-attribution{background:rgba(20,22,25,.75);color:#aab}.leaflet-control-attribution a{color:#8bb4ff}}
+.hd{padding:14px 4px 6px}
+.hd .en{font-size:20px;font-weight:750;line-height:1.2}
+.hd .zh{color:var(--mut)}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:8px 2px 4px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;height:36px;padding:0 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:600;white-space:nowrap}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.facts{display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 4px 10px;font-size:14px;color:var(--mut)}
+.facts b{color:var(--ink);font-weight:600}
+/* Haltestellenliste einer Linie: senkrechte Linie mit Punkten */
+.sl{position:relative}
+.sl .s{position:relative;display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;padding:9px 14px 9px 44px;min-height:48px}
+.sl .s::before{content:"";position:absolute;left:23px;top:0;bottom:0;width:4px;background:var(--y)}
+.sl .s:first-child::before{top:50%}
+.sl .s:last-child::before{bottom:50%}
+.sl .s::after{content:"";position:absolute;left:18px;top:calc(50% - 7px);width:14px;height:14px;border-radius:50%;background:var(--card);border:3px solid var(--y)}
+.sl .s.me::after{background:var(--act);border-color:var(--act)}
+.sl .s .tx{flex:1}
+.sl .s .tx small{display:block;color:var(--mut);font-size:12px}
+.sl .s .q{font-size:12px;color:var(--mut);white-space:nowrap}
+.sl .eta{padding:0 14px 10px 44px;font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px;position:relative}
+.sl .eta::before{content:"";position:absolute;left:23px;top:0;bottom:0;width:4px;background:var(--y)}
+.sl .eta span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.tl{position:relative;padding:4px 0}
+.tl .p{position:relative;padding:8px 14px 8px 48px}
+.tl .p .tm{position:absolute;left:0;width:40px;text-align:right;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
+.tl .p .en{font-weight:700}
+.tl .p small{display:block;color:var(--mut);font-size:13px}
+.tl .seg{position:relative;margin-left:54px;padding:8px 0 8px 22px;border-left:4px solid var(--y);font-size:14px}
+.tl .seg.walk{border-left:4px dotted var(--mut);color:var(--mut)}
+.tl .seg .lg{display:flex;align-items:flex-start;gap:10px;text-align:left;font-weight:600;line-height:1.3;padding:2px 0}
+.tl .seg .lg span:last-child{padding-top:3px}
+.tl .seg details summary{cursor:pointer;color:var(--act);font-weight:600;padding:6px 0;list-style:none}
+.tl .seg details li{color:var(--mut);padding:2px 0}
+.tl .seg ol{margin:4px 0;padding-left:18px}
+.live{color:var(--live);font-weight:600}
+.small{font-size:13px;color:var(--mut);padding:8px 4px}
+</style>
+<section class="sheet" id="sheet" aria-modal="true">
+ <header class="bar"><button class="ib" id="sheetBack" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="sheetTitle"></h1><span id="sheetAct"></span></header>
+ <div class="body" id="sheetBody"></div>
+</section>
+
+<style>
+.pick{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;flex-direction:column}
+.pick.on{display:flex}
+.pick .top{display:flex;gap:6px;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px 4px;background:var(--card);border-bottom:1px solid var(--line)}
+.pick .top input{flex:1;height:44px;border:0;background:none;outline:none;font-size:17px}
+.pick .list{flex:1;overflow:auto;padding:8px 12px 24px}
+.ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--soft);flex:none}
+.ic svg{width:20px;height:20px}
+.ic.me{background:var(--act);color:#fff}
+.sheetx{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.45);display:none;align-items:flex-end}
+.sheetx.on{display:flex}
+.sheetx .in{background:var(--card);width:100%;border-radius:20px 20px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 20px);max-height:85vh;overflow:auto}
+.sheetx h2{margin:4px 4px 12px;font-size:19px}
+.seg2{display:flex;background:var(--soft);border-radius:12px;padding:4px;gap:4px;margin:8px 0 16px}
+.seg2 button{flex:1;height:40px;border-radius:9px;font-weight:600}
+.seg2 button.on{background:var(--ink);color:var(--bg)}
+.sheetx p{color:var(--mut);font-size:14px;margin:8px 4px}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
+.toast.on{opacity:1}
+</style>
+<div class="pick" id="pick">
+ <div class="top"><button class="ib" id="pickBack" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><input id="pickQ" type="search" placeholder="Haltestelle, Ort, Adresse" autocomplete="off" enterkeyhint="search"></div>
+ <div class="list" id="pickList"></div>
+</div>
+<div class="sheetx" id="settings"><div class="in" id="settingsIn"></div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

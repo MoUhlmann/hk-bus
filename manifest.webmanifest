@@ -1,0 +1,17 @@
+{
+  "name": "HK Bus – Citybus live",
+  "short_name": "HK Bus",
+  "description": "Citybus Hongkong: Abfahrten in der Nähe, Verbindungen und Linien mit Live-Daten.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e0f11",
+  "theme_color": "#16181b",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
