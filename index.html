@@ -24,10 +24,10 @@
 :root{color-scheme:light dark;
  --bg:#f2f3f5;--card:#fff;--ink:#15171a;--mut:#646b75;--line:#e2e4e8;--soft:#f6f7f9;
  --y:#ffc72c;--yk:#1a1400;--live:#14883e;--warn:#b54708;--act:#1f5fd1;--nite:#23306b;--air:#0d6b73;--kmb:#d7261e;
- --sh:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04)}
+ --sh:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04);--okbg:#e2f4e8;--okfg:#0f6232}
 @media (prefers-color-scheme:dark){:root{
  --bg:#0e0f11;--card:#191b1f;--ink:#eceef1;--mut:#9aa1ab;--line:#2a2d33;--soft:#212429;
- --live:#4cd07d;--warn:#f0a35e;--act:#7fb0ff;--nite:#3a4aa0;--air:#16909a;--sh:none}}
+ --live:#4cd07d;--warn:#f0a35e;--act:#7fb0ff;--nite:#3a4aa0;--air:#16909a;--sh:none;--okbg:#10301d;--okfg:#8be3ac}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Roboto","Segoe UI",sans-serif;overflow:hidden}
@@ -35,7 +35,7 @@ button,input{font:inherit;color:inherit}
 button{background:none;border:0;padding:0;cursor:pointer}
 .num{font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media (min-width:820px){html{background:#c9cdd3}body{background:transparent}html body .app{background:var(--bg)}html body .app,html body .sheet,html body .pick,html body .mp{left:50%;right:auto;width:760px;margin-left:-380px;box-shadow:0 0 0 1px var(--line)}html body .sheetx .in{max-width:760px;margin:0 auto}}
+@media (min-width:820px){html{background:#c9cdd3}body{background:transparent}html body .app{background:var(--bg)}html body .app,html body .sheet,html body .pick,html body .mp{left:50%;right:auto;width:760px;margin-left:-380px;box-shadow:0 0 0 1px var(--line)}html body .sheetx .in,html body .pop .in{max-width:760px;margin:0 auto}}
 @media (min-width:820px) and (prefers-color-scheme:dark){html{background:#000}}
 </style>
 </head>
@@ -89,7 +89,7 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
 .dep{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 14px;border-top:1px solid var(--line);width:100%;text-align:left;min-height:48px}
 .dep:active,.row:active{background:var(--soft)}
 .dep .to{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
-.dep .to small{display:block;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dep .to small{display:block;color:var(--mut);font-size:12px;white-space:normal;line-height:1.35}
 .mins{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.15}
 .mins b{font-size:18px;font-weight:700}
 .mins b.live{color:var(--live)}
@@ -271,6 +271,22 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
 </div>
 <div class="sheetx" id="settings"><div class="in" id="settingsIn"></div></div>
 <div class="sheetx" id="whenSheet"><div class="in" id="whenIn"></div></div>
+<style>
+.pop{position:fixed;inset:0;z-index:38;background:rgba(0,0,0,.45);display:none;align-items:flex-end}
+.pop.on{display:flex}
+.pop .in{background:var(--bg);width:100%;max-height:86vh;overflow:auto;border-radius:20px 20px 0 0;padding:0 12px calc(env(safe-area-inset-bottom) + 18px);overscroll-behavior:contain}
+.pophd{display:flex;align-items:flex-start;gap:8px;padding:14px 2px 6px 4px;position:sticky;top:0;background:var(--bg);z-index:2}
+.pophd>div{flex:1}.pophd .en{font-size:19px;font-weight:750;line-height:1.25}.pophd .zh{color:var(--mut);font-size:14px}
+.dep.mine{box-shadow:inset 4px 0 0 var(--act);background:var(--soft)}
+.okbox,.infobox{display:flex;gap:8px;align-items:flex-start;border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.4;margin:6px 0 10px}
+.okbox{background:var(--okbg);color:var(--okfg)}.okbox svg{flex:none;margin-top:1px}
+.infobox{background:var(--soft);color:var(--mut)}
+.okline{display:flex;align-items:center;gap:6px;color:var(--okfg);background:var(--okbg);border-radius:8px;padding:4px 8px;font-size:13px;font-weight:600;margin:0 0 6px;width:max-content;max-width:100%}
+.tl button.p{display:block;width:100%;text-align:left;border-radius:10px}
+.tl button.p:active{background:var(--soft)}
+.chk{display:block;color:var(--act);font-size:13px;font-weight:600;margin-top:3px}
+</style>
+<div class="pop" id="pop" role="dialog" aria-modal="true"><div class="in" id="popIn"></div></div>
 <style>
 .mp{position:fixed;inset:0;z-index:35;background:var(--bg);display:none;flex-direction:column}
 .mp.on{display:flex}

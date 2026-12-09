@@ -31,6 +31,7 @@ const ICON = {
   pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   me: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3 3 10.5l7.5 2.9L13.5 21z"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>'
 };
 
@@ -470,11 +471,24 @@ function minsHTML(list) {
   const sub = list[1] ? 'dann ' + Math.max(0, mins(list[1].t)) + (list[2] ? ', ' + Math.max(0, mins(list[2].t)) : '') : '';
   return `<div class="mins"><b class="${a.sched ? '' : 'live'}">${main}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 }
-function depRow(v, p, list) {
+function depRow(v, p, list, stat, mine) {
   const a = list && list[0];
   const d = (a && a.dest) || dest(v);
   const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + (a.arr ? 'Ankunft ' : '') + clock(a.t) + (a.rmk ? ' · ' + (a.incoming ? '<span class="dot"></span>' : '') + esc(a.rmk) : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
-  return `<button class="dep" data-route="${v.i}" data-p="${p}">${badge(v)}<span class="to">${esc(d)}${sub ? `<small>${sub}</small>` : ''}</span>${minsHTML(list)}</button>`;
+  const tag = stat ? 'div' : 'button', attr = stat ? '' : ` data-route="${v.i}" data-p="${p}"`;
+  return `<${tag} class="dep${mine ? ' mine' : ''}"${attr}>${badge(v)}<span class="to">${esc(d)}${sub ? `<small>${sub}</small>` : ''}</span>${minsHTML(list)}</${tag}>`;
+}
+/* Fähren-Check: kommt ein Schiff rechtzeitig zum Anleger? */
+function ferryCheck(v, l, depT) {
+  if (!isFerry(v)) return '';
+  if (l === null || l === undefined) return `<div class="infobox">Live-Daten der Fähre nicht erreichbar – Abfahrt laut Fahrplan.</div>`;
+  const nx = depT ? l.find(e => Math.abs(e.t - depT) < 90000) : l[0];
+  if (!nx) return '';
+  if (nx.incoming) return `<div class="okbox">${ICON.check}<span><b>Mit der Fähre um ${clock(nx.t)} kannst du rechnen.</b> ${esc(nx.rmk)} – rechtzeitig vor der Abfahrt.</span></div>`;
+  if (v.co === 'fortuneferry') return `<div class="infobox">Für diese Fähre gibt es keine Live-Daten, nur den Fahrplan.</div>`;
+  if (l.liveOk === false) return `<div class="infobox">Live-Daten der Fähren gerade nicht erreichbar – Abfahrt ${clock(nx.t)} laut Fahrplan.</div>`;
+  if (nx.t - Date.now() > 100 * 60000) return `<div class="infobox">Abfahrt ${clock(nx.t)} laut Fahrplan. Ob eine Fähre unterwegs ist, zeigt sich etwa eine Stunde vorher.</div>`;
+  return `<div class="infobox">Noch keine Fähre auf dem Weg hierher gemeldet. Das Schiff kann schon am Anleger liegen – Abfahrt ${clock(nx.t)} laut Fahrplan.</div>`;
 }
 
 /* ---------- Reiter "Abfahrten" ---------- */
@@ -781,6 +795,62 @@ function paintMap(h, spec) {
   if (spec.center) m.setView(spec.center, spec.zoom || 17);
   else if (pts.length > 1) m.fitBounds(pts, { padding: [24, 24], maxZoom: 17 });
   else if (pts.length) m.setView(pts[0], 17);
+}
+
+/* ---------- Popup: Abfahrten an einer Haltestelle prüfen, ohne die Verbindung zu verlassen ---------- */
+let popView = null, popThen = null;
+function openPop(view) {
+  popView = view;
+  $('#pop').classList.add('on');
+  history.pushState({ pop: 1 }, '');
+  view.render($('#popIn'));
+  $('#popIn').scrollTop = 0;
+  view.update();
+}
+function closePop() {
+  $('#pop').classList.remove('on');
+  popView = null; $('#popIn').innerHTML = '';
+  const t = popThen; popThen = null;
+  if (t) setTimeout(t, 30);
+}
+function openStopPop(si, vi, p, depT) {
+  const st = stationAt(si), v = vi != null ? R[vi] : null;
+  openPop({
+    st,
+    render(b) {
+      b.innerHTML = `<div class="pophd"><div><div class="en">${esc(nm(st))}</div><div class="zh">${esc(nm2(st))}${hubLabel(st)}</div></div><button class="ib" data-act="popclose" aria-label="Schließen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+        ${v ? `<div class="h2">Deine Verbindung: ${esc(lbl(v))} → ${esc(dest(v))}</div><div id="popMine"><div class="card"><div class="skel"></div></div></div>` : ''}
+        ${st.hub === 'ferry' ? '<div id="popInc"></div>' : ''}
+        <div class="h2">Alle Abfahrten hier</div><div class="card" id="popAll"><div class="skel"></div><div class="skel"></div></div>
+        <button class="btn ghost" data-act="popfull" style="width:100%;margin-top:12px">Haltestelle mit Karte öffnen</button>`;
+    },
+    async update() {
+      const self = this;
+      if (v) etaFor(v, p).then(l => {
+        if (popView !== self) return;
+        const near = l && depT ? l.reduce((b, e) => (!b || Math.abs(e.t - depT) < Math.abs(b.t - depT) ? e : b), null) : null;
+        const rows = l === null ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : l.length ? l.slice(0, 5).map(e => depRow(v, p, [e], true, e === near)).join('') : '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
+        $('#popMine').innerHTML = ferryCheck(v, l, near ? near.t : null) + '<div class="card">' + rows + '</div>';
+      });
+      if (st.hub === 'ferry') incomingHere(st).then(h => { if (popView === self && $('#popInc')) $('#popInc').innerHTML = h; });
+      const deps = await stationDeps(st);
+      if (popView !== self) return;
+      const all = [];
+      for (const d of deps) if (d.list) d.list.forEach(e => all.push({ d, e }));
+      all.sort((a, b) => a.e.t - b.e.t);
+      $('#popAll').innerHTML = deps.length && deps.every(d => d.list === null) ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : all.slice(0, 20).map(x => depRow(x.d.v, x.d.p, [x.e], true, v && x.d.v.key === v.key)).join('') || '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
+    }
+  });
+}
+/* Fähren, die gerade zu diesem Anleger unterwegs sind (für Popup) */
+async function incomingHere(st) {
+  const jobs = [];
+  for (const i of st.ids) for (const [vi, p] of byStop[i]) { const v = R[vi]; if (isFerry(v) && p === v.stops.length - 1) jobs.push(ferryEta(v, p).then(list => ({ v, list }))); }
+  const rows = []; let fail = false;
+  for (const { v, list } of await Promise.all(jobs)) { if (list.liveOk === false && v.co !== 'fortuneferry') fail = true; for (const e of list.filter(e => !e.sched)) rows.push({ v, e }); }
+  rows.sort((a, b) => a.e.t - b.e.t);
+  if (!rows.length) return `<div class="h2">Unterwegs hierher</div><div class="note card">${fail ? 'Live-Daten der Fähren gerade nicht erreichbar.' : 'Gerade ist keine Fähre hierher unterwegs.'}</div>`;
+  return `<div class="h2">Unterwegs hierher</div><div class="card">${rows.map(({ v, e }) => `<div class="dep">${badge(v)}<span class="to">aus ${esc(orig(v))}<small><span class="dot"></span>Ankunft ${clock(e.t)}${e.rmk ? ' · ' + esc(e.rmk) : ''}</small></span><div class="mins"><b class="live">${mins(e.t) <= 0 ? 'jetzt' : mins(e.t) + ' Min'}</b></div></div>`).join('')}</div>`;
 }
 
 /* ---------- Haltestellen-Ansicht ---------- */
@@ -1235,6 +1305,7 @@ async function refine(t) {
     const nx = e && e.find(z => z.t >= ready);
     L.live = nx ? !nx.sched : false;
     L.inc = nx && nx.incoming ? nx.rmk : '';
+    L.list = e; L.ok = !!(nx && nx.incoming);
     L.known = !!nx;
     if (n === 0) t.e1 = e;
     if (e && !e.length && !isFerry(L.v)) t.noBus = true;
@@ -1267,6 +1338,7 @@ function tripCard(t, i) {
   const s0 = S[L1.v.stops[L1.p]];
   return `<button class="card trip" data-trip="${i}"><div class="t1"><span class="tm">${t.est ? 'ca. ' : ''}${clock(t.dep)} – ${clock(t.arr)}</span><span class="du">${dur} Min</span></div>
     <div class="legs">${parts.join('<span class="ar">›</span>')}</div>
+    ${t.legs.some(L => isFerry(L.v) && L.ok) ? `<div class="okline">${ICON.check}Fähre unterwegs zum Anleger, kommt rechtzeitig</div>` : ''}
     <div class="t3">${when ? when + ' · ' : ''}ab ${esc(nm(s0))}${fare ? ' · ' + money(fare) : ''} · ${t.legs.length === 1 ? 'direkt' : (t.legs.length - 1) + ' Umstieg' + (t.legs.length > 2 ? 'e' : '')}</div></button>`;
 }
 async function runTrip() {
@@ -1326,15 +1398,16 @@ function tripHTML(t) {
   t.legs.forEach((L, n) => {
     const a = S[L.v.stops[L.p]], z = S[L.v.stops[L.k]], between = L.v.stops.slice(L.p + 1, L.k), arr = L.dep + L.ride * 60000;
     if (n) h += walkSeg(L.tw.w, L.tw.d, 'Umstieg') || '<div class="seg walk">Umstieg an derselben Haltestelle</div>';
-    h += `<div class="p"><span class="tm">${clock(L.dep)}</span><div class="en">${esc(nm(a))}</div><small>${esc(nm2(a))}</small></div>`;
+    h += `<button class="p" data-sp="${L.v.stops[L.p]}" data-sv="${L.v.i}" data-spp="${L.p}" data-st0="${Math.round(L.dep)}"><span class="tm">${clock(L.dep)}</span><div class="en">${esc(nm(a))}</div><small>${esc(nm2(a))}</small><span class="chk">Abfahrten hier prüfen ›</span></button>`;
     h += `<div class="seg" style="border-left-color:${lineColor(L.v)}"><button class="lg" data-route="${L.v.i}" data-p="${L.p}">${badge(L.v)}<span>→ ${esc(dest(L.v))}<small style="display:block;color:var(--mut);font-weight:400">${esc(opName(L.v))}</small></span></button>
-      <div class="small" style="padding:6px 0 2px">${L.live ? '<span class="live">● live</span> ' : isFerry(L.v) ? 'Fahrplan · ' : 'geschätzt · '}Abfahrt ${clock(L.dep)}${fareAt(L.v, L.p) ? ' · ' + money(fareAt(L.v, L.p)) : ''}${L.inc ? `<br><span class="live">●</span> ${esc(L.inc)}` : ''}</div>
+      <div class="small" style="padding:6px 0 2px">${L.live ? '<span class="live">● live</span> ' : isFerry(L.v) ? 'Fahrplan · ' : 'geschätzt · '}Abfahrt ${clock(L.dep)}${fareAt(L.v, L.p) ? ' · ' + money(fareAt(L.v, L.p)) : ''}</div>
+      ${isFerry(L.v) && L.list !== undefined ? ferryCheck(L.v, L.list, L.dep) : ''}
       ${between.length ? `<details><summary>${between.length} Zwischenhalt${between.length === 1 ? '' : 'e'} · ca. ${Math.round(L.ride)} Min</summary><ol>${between.map(s => `<li>${esc(nm(S[s]))}</li>`).join('')}</ol></details>` : `<div class="small">ca. ${Math.round(L.ride)} Min</div>`}</div>`;
-    h += `<div class="p"><span class="tm">${clock(arr)}</span><div class="en">${esc(nm(z))}</div><small>Aussteigen · ${esc(nm2(z))}</small></div>`;
+    h += `<button class="p" data-sp="${L.v.stops[L.k]}"><span class="tm">${clock(arr)}</span><div class="en">${esc(nm(z))}</div><small>Aussteigen · ${esc(nm2(z))}</small><span class="chk">Abfahrten hier ›</span></button>`;
   });
   h += walkSeg(t.dw.w, t.dw.d, 'zu Fuß');
   h += `<div class="p"><span class="tm">${clock(t.arr)}</span><div class="en">${esc(placeName(tripTo))}</div></div></div>`;
-  return h + '<div class="small">Tippe auf eine Linie für alle Haltestellen und Abfahrten. Grau auf der Karte: die anderen Vorschläge.</div>';
+  return h + '<div class="small">Tippe auf eine Haltestelle, um die Abfahrten dort zu prüfen, oder auf eine Linie für alle Haltestellen. Grau auf der Karte: die anderen Vorschläge.</div>';
 }
 function openTrip(i) {
   if (!trips[i]) return;
@@ -1403,6 +1476,9 @@ document.addEventListener('click', e => {
   if (d.line) { const v = ROUTES.get(d.line); return v && openRoute(v[0].i); }
   if (d.open) return openStation(d.open);
   if (d.trip != null) return openTrip(+d.trip);
+  if (d.sp != null) return openStopPop(+d.sp, d.sv != null ? +d.sv : null, d.spp != null ? +d.spp : null, d.st0 ? +d.st0 : null);
+  if (d.act === 'popclose') return history.back();
+  if (d.act === 'popfull') { const k = popView && popView.st.key; popThen = () => k && openStation(k); return history.back(); }
   if (d.tsel != null) { const v = topView(); return v && v.sel && v.sel(+d.tsel); }
   if (d.hist != null) return useHist(+d.hist);
   if (d.hfav != null) return favHist(+d.hfav);
@@ -1428,6 +1504,7 @@ function openSettingsRefresh() {
 }
 $('#settings').addEventListener('click', e => { if (e.target.id === 'settings') history.back(); });
 $('#whenSheet').addEventListener('click', e => { if (e.target.id === 'whenSheet') history.back(); });
+$('#pop').addEventListener('click', e => { if (e.target.id === 'pop') history.back(); });
 $('#btnWhen').addEventListener('click', openWhen);
 $('#mpBack').addEventListener('click', () => history.back());
 $('#mpOk').addEventListener('click', mpChoose);
@@ -1450,6 +1527,7 @@ $('#btnGo').addEventListener('click', runTrip);
 window.addEventListener('popstate', () => {
   if ($('#mapPick').classList.contains('on')) return $('#mapPick').classList.remove('on');
   if ($('#pick').classList.contains('on')) return closePicker();
+  if ($('#pop').classList.contains('on')) return closePop();
   if ($('#whenSheet').classList.contains('on')) return $('#whenSheet').classList.remove('on');
   if ($('#settings').classList.contains('on')) return closeSettings();
   if (stack.length) { stack.pop(); showTop(); }
@@ -1458,6 +1536,7 @@ window.addEventListener('popstate', () => {
 /* alle 30 s neu laden, solange die App sichtbar ist */
 setInterval(() => {
   if (document.hidden) return;
+  if (popView) { popView.update(); return; }
   const v = topView();
   if (v) { if (v.update) v.update(); return; }
   if (curTab === 'near') refreshNear();
