@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>HK Bus</title>
-<meta name="description" content="Citybus Hongkong: Abfahrten in der Nähe, Verbindungen und Linien mit Live-Daten.">
+<title>HK Unterwegs</title>
+<meta name="description" content="Hongkong mit Bus, MTR und Fähre: Abfahrten in der Nähe, Verbindungen und Linien mit Live-Daten.">
 <meta name="theme-color" content="#16181b" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -94,6 +94,10 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
 .rb.j{background:linear-gradient(90deg,var(--kmb) 0 5px,var(--y) 5px)}
 .rb.j.n{background:linear-gradient(90deg,var(--kmb) 0 5px,var(--nite) 5px)}
 .rb.j.a{background:linear-gradient(90deg,var(--kmb) 0 5px,var(--air) 5px)}
+.rb.km{background:#e1251b;color:#fff}
+.rb.nl{background:#1d7fc4;color:#fff}
+.rb.fe{background:#0b4f7c;color:#fff;font-size:14px}
+.rb.mt{color:#fff}
 .rb.sm{min-width:38px;height:24px;font-size:13px;border-radius:6px}
 .note{padding:12px 14px;color:var(--mut);font-size:14px}
 .empty{padding:28px 16px;text-align:center;color:var(--mut)}
@@ -120,6 +124,15 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
 .swap{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--soft)}
 .swap svg{width:22px;height:22px}
 .go{width:100%;margin-top:12px}
+.opts{display:flex;gap:8px;margin-top:10px}
+.when{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:15px}
+.when b{font-weight:700}
+.hrow{display:flex;align-items:center;border-top:1px solid var(--line)}
+.card .hrow:first-child{border-top:0}
+.hrow .row{border-top:0;flex:1}
+.hrow .star{margin:0 4px 0 0}
+.hrow .x{width:40px;height:44px;display:grid;place-items:center;color:var(--mut);font-size:22px;line-height:1}
+.share{float:right;color:var(--act);font-weight:600;padding:6px 4px;font-size:14px}
 .trip{display:block;width:100%;text-align:left;padding:12px 14px}
 .trip .t1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .trip .tm{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -137,8 +150,10 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
     <button class="f" id="fTo"><span class="k">Nach</span><span class="v ph" id="vTo">Ziel suchen</span></button>
     <button class="swap" id="btnSwap" aria-label="Start und Ziel tauschen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button>
    </div>
+   <div class="opts"><button class="when" id="btnWhen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Abfahrt: <b id="vWhen">jetzt</b></span></button></div>
    <button class="btn go" id="btnGo">Verbindungen suchen</button>
    <div id="tripBody"></div>
+   <div id="tripHist"></div>
   </section>
 
 <style>
@@ -151,7 +166,7 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
 .row .tx small{color:var(--mut);font-size:13px}
 </style>
   <section class="tab" id="tab-lines">
-   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lineQ" type="search" placeholder="Linie, z. B. 6, A11, N8" autocomplete="off" autocapitalize="characters" enterkeyhint="search"></label>
+   <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lineQ" type="search" placeholder="Linie oder Ziel, z. B. 3M, A11, Mui Wo" autocomplete="off" autocapitalize="characters" enterkeyhint="search"></label>
    <div id="lineBody"></div>
   </section>
  </main>
@@ -179,22 +194,29 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;height:36px;padding:0 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:600;white-space:nowrap}
 .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.facts{display:flex;flex-wrap:wrap;gap:6px 16px;padding:4px 4px 10px;font-size:14px;color:var(--mut)}
+.facts{display:flex;flex-wrap:wrap;gap:6px 14px;padding:4px 4px 10px;font-size:14px;color:var(--mut)}
 .facts b{color:var(--ink);font-weight:600}
 /* Haltestellenliste einer Linie: senkrechte Linie mit Punkten */
 .sl{position:relative}
 .sl .s{position:relative;display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;padding:9px 14px 9px 44px;min-height:48px}
-.sl .s::before{content:"";position:absolute;left:23px;top:0;bottom:0;width:4px;background:var(--y)}
+.sl .s::before{content:"";position:absolute;left:23px;top:0;bottom:0;width:4px;background:var(--lc,var(--y))}
 .sl .s:first-child::before{top:50%}
 .sl .s:last-child::before{bottom:50%}
-.sl .s::after{content:"";position:absolute;left:18px;top:calc(50% - 7px);width:14px;height:14px;border-radius:50%;background:var(--card);border:3px solid var(--y)}
+.sl .s::after{content:"";position:absolute;left:18px;top:calc(50% - 7px);width:14px;height:14px;border-radius:50%;background:var(--card);border:3px solid var(--lc,var(--y))}
 .sl .s.me::after{background:var(--act);border-color:var(--act)}
 .sl .s .tx{flex:1}
 .sl .s .tx small{display:block;color:var(--mut);font-size:12px}
 .sl .s .q{font-size:12px;color:var(--mut);white-space:nowrap}
 .sl .eta{padding:0 14px 10px 44px;font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px;position:relative}
-.sl .eta::before{content:"";position:absolute;left:23px;top:0;bottom:0;width:4px;background:var(--y)}
+.sl .eta::before{content:"";position:absolute;left:23px;top:0;bottom:0;width:4px;background:var(--lc,var(--y))}
 .sl .eta span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.tsw{display:flex;gap:8px;overflow-x:auto;padding:10px 2px;margin:0 -2px;scrollbar-width:none;scroll-snap-type:x proximity}
+.tsw::-webkit-scrollbar{display:none}
+.tsw button{flex:none;scroll-snap-align:start;display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:8px 10px;border-radius:12px;background:var(--card);border:1px solid var(--line);min-width:96px}
+.tsw button.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.tsw .d{font-weight:750;font-size:15px;white-space:nowrap}
+.tsw .bb{display:flex;gap:3px}
+.tsw .rb{min-width:30px;height:20px;font-size:12px;padding:0 4px;border-radius:5px}
 .tl{position:relative;padding:4px 0}
 .tl .p{position:relative;padding:8px 14px 8px 48px}
 .tl .p .tm{position:absolute;left:0;width:40px;text-align:right;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
@@ -240,6 +262,25 @@ main{flex:1;overflow:auto;overscroll-behavior:contain}
  <div class="list" id="pickList"></div>
 </div>
 <div class="sheetx" id="settings"><div class="in" id="settingsIn"></div></div>
+<div class="sheetx" id="whenSheet"><div class="in" id="whenIn"></div></div>
+<style>
+.mp{position:fixed;inset:0;z-index:35;background:var(--bg);display:none;flex-direction:column}
+.mp.on{display:flex}
+.mp .mapbox{flex:1;position:relative}
+.mp .mapbox>div{position:absolute;inset:0}
+.mp .cross{position:absolute;left:50%;top:50%;width:36px;height:46px;margin:-46px 0 0 -18px;z-index:500;pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
+.mp .foot{background:var(--card);border-top:1px solid var(--line);padding:12px 14px calc(env(safe-area-inset-bottom) + 14px)}
+.mp .foot input{width:100%;height:44px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:0 12px;font-size:16px;margin:8px 0 10px}
+.mp .near{font-size:14px;color:var(--mut)}
+.mp .near b{color:var(--ink)}
+.dt{width:100%;height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:0 12px;font-size:17px}
+.qk{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+</style>
+<div class="mp" id="mapPick">
+ <div class="top bar" style="padding-left:4px"><button class="ib" id="mpBack" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><h1>Punkt auf der Karte</h1></div>
+ <div class="mapbox"><div id="mpMap"></div><svg class="cross" viewBox="0 0 36 46"><path d="M18 45s15-15.5 15-27A15 15 0 0 0 3 18c0 11.5 15 27 15 27z" fill="#e5484d" stroke="#fff" stroke-width="2.5"/><circle cx="18" cy="18" r="5.5" fill="#fff"/></svg></div>
+ <div class="foot"><div class="near" id="mpNear">Karte verschieben, bis der Pin richtig sitzt.</div><input id="mpName" type="text" placeholder="Name (optional), z. B. Zuhause" autocomplete="off" maxlength="40"><button class="btn" id="mpOk" style="width:100%">Diesen Punkt nehmen</button></div>
+</div>
 <div class="toast" id="toast" role="status"></div>
 
 <script src="app.js"></script>

@@ -1,8 +1,8 @@
 // Offline-Speicher für die App selbst. Live-Daten gehen immer direkt ins Netz.
-const APP_VER = 'app-1';
+const APP_VER = 'app-3';
 const DATA_VER = '20261209';
 const CACHE = 'hkbus-' + APP_VER + '-' + DATA_VER;
-const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'data/ctb.json', 'icons/icon-192.png', 'icons/icon-512.png'];
+const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'data/hk.json', 'icons/icon-192.png', 'icons/icon-512.png'];
 const LIBS = 'https://cdnjs.cloudflare.com/';
 
 self.addEventListener('install', e => {

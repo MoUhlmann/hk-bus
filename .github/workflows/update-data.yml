@@ -1,4 +1,4 @@
-name: Citybus-Daten aktualisieren
+name: Fahrplandaten aktualisieren
 
 on:
   schedule:
@@ -20,7 +20,7 @@ jobs:
         run: python3 tools/build_db.py
       - name: Änderungen speichern
         run: |
-          if git diff --quiet -- data/ctb.json; then
+          if git diff --quiet -- data/hk.json; then
             echo "Keine Änderungen."
             exit 0
           fi
@@ -28,6 +28,6 @@ jobs:
           sed -i "s/const DATA_VER = '[^']*'/const DATA_VER = '$VER'/" sw.js
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add data/ctb.json sw.js
-          git commit -m "Citybus-Daten aktualisiert ($VER)"
+          git add data/hk.json sw.js
+          git commit -m "Fahrplandaten aktualisiert ($VER)"
           git push

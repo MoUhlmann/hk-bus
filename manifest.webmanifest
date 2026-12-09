@@ -1,7 +1,7 @@
 {
-  "name": "HK Bus – Citybus live",
-  "short_name": "HK Bus",
-  "description": "Citybus Hongkong: Abfahrten in der Nähe, Verbindungen und Linien mit Live-Daten.",
+  "name": "HK Unterwegs – Bus, MTR, Fähre",
+  "short_name": "HK Unterwegs",
+  "description": "Hongkong mit Bus, MTR und Fähre: Abfahrten in der Nähe, Verbindungen und Linien mit Live-Daten.",
   "lang": "de",
   "start_url": "./",
   "scope": "./",

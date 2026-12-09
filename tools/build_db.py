@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Baut data/ctb.json: alle Citybus-Linien (inkl. Gemeinschaftslinien mit KMB)
-mit Haltestellen, Koordinaten, Fahrpreisen und Takt.
+"""Baut data/hk.json: Busse (Citybus, KMB/Long Win, New Lantao Bus), MTR und Fähren
+mit Haltestellen, Koordinaten, Fahrpreisen und Takt bzw. Fahrplan.
 
 Quelle: hk-bus-crawling (bereitet die offiziellen data.gov.hk-Daten auf).
 Aufruf:  python3 tools/build_db.py [pfad/zu/routeFareList.min.json]
@@ -14,35 +14,47 @@ import sys
 import urllib.request
 
 SRC = "https://raw.githubusercontent.com/hkbus/hk-bus-crawling/gh-pages/routeFareList.min.json"
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "ctb.json")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "hk.json")
+
+# Reihenfolge = Rangfolge, wenn eine Fahrt mehreren Betreibern gehört
+OPERATORS = ["ctb", "kmb", "nlb", "mtr", "sunferry", "hkkf", "fortuneferry"]
+CO_ORDER = {c: i for i, c in enumerate(OPERATORS)}
 
 KEEP_UPPER = {"MTR", "HK", "HKU", "HKUST", "PTI", "BBI", "KMB", "AEL", "HZMB", "HKIA",
               "II", "III", "IV", "YMCA", "HSBC", "IFC", "ICC", "AIA", "CUHK", "IVE",
-              "PolyU", "HKCEC", "HKPU", "GPO", "LRT", "SKW", "TST"}
+              "GPO", "LRT", "TST", "HKCEC", "PLK", "TWGH", "YWCA", "KCR", "SKH"}
 
 
 def tidy(s):
     """Wandelt GROSSBUCHSTABEN-Namen in lesbare Schreibweise um."""
     if not s:
         return ""
+    s = s.strip()
     if s != s.upper():
-        return s.strip()
+        return s
 
     def word(m):
         w = m.group(0)
-        if w in KEEP_UPPER or len(w) <= 1 and not w.isalpha():
+        if w in KEEP_UPPER:
             return w
         return w[:1] + w[1:].lower()
 
-    return re.sub(r"[A-Za-z][A-Za-z']*", word, s.strip())
+    return re.sub(r"[A-Za-z][A-Za-z']*", word, s)
 
 
 def load(path=None):
     if path:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    with urllib.request.urlopen(SRC, timeout=120) as r:
+    with urllib.request.urlopen(SRC, timeout=180) as r:
         return json.load(r)
+
+
+def num(x):
+    try:
+        return round(float(x or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def main():
@@ -61,16 +73,24 @@ def main():
 
     routes, days_used, seen = [], set(), set()
     for v in rl.values():
-        if "ctb" not in v["co"] or not v["bound"].get("ctb") or not v["stops"].get("ctb"):
+        cos = [c for c in v["co"] if c in CO_ORDER and v["bound"].get(c) and v["stops"].get(c)]
+        if not cos:
             continue
-        ctb_stops = v["stops"]["ctb"]
-        if any(s not in sl for s in ctb_stops):
+        co = min(cos, key=CO_ORDER.get)
+        st_list = v["stops"][co]
+        if any(s not in sl for s in st_list) or len(st_list) < 2:
             continue
-        key = (v["route"], v["bound"]["ctb"], tuple(ctb_stops))
+        key = (co, v["route"], v["bound"][co], tuple(st_list))
         if key in seen:  # identische Varianten zusammenfassen
             continue
         seen.add(key)
-        joint = "kmb" in v["co"] and bool(v["stops"].get("kmb"))
+
+        extra = 0
+        if co == "ctb" and "kmb" in cos and len(v["stops"]["kmb"]) == len(st_list):
+            extra = {"kb": v["bound"]["kmb"], "ks": v["stops"]["kmb"]}
+        elif co == "nlb":
+            extra = v.get("nlbId") or 0
+
         fares = v.get("fares") or []
         try:
             fares = [float(x) for x in fares]
@@ -78,6 +98,7 @@ def main():
             fares = []
         if fares and len(set(fares)) == 1:
             fares = fares[0]
+
         freq = {}
         for day, slots in (v.get("freq") or {}).items():
             days_used.add(day)
@@ -85,30 +106,25 @@ def main():
             for start, val in (slots or {}).items():
                 if val and len(val) == 2 and val[1] is not None:
                     rows.append([start, val[0], int(val[1])])
-                else:  # einzelne Abfahrt
+                else:  # einzelne Abfahrt (z. B. Fähre)
                     rows.append([start, start, 0])
             freq[day] = sorted(rows)
-        try:
-            jt = round(float(v.get("jt") or 0))
-        except ValueError:
-            jt = 0
+
         routes.append([
-            v["route"],
-            v["bound"]["ctb"],
-            v["bound"].get("kmb", "") if joint else "",
+            co, v["route"], v["bound"][co],
             tidy(v["orig"]["en"]), v["orig"]["zh"],
             tidy(v["dest"]["en"]), v["dest"]["zh"],
             int(v.get("serviceType") or 1),
-            [sidx(s) for s in ctb_stops],
-            v["stops"]["kmb"] if joint else 0,
-            jt,
+            [sidx(s) for s in st_list],
+            num(v.get("jt")),
             fares or 0,
             freq or 0,
+            extra,
         ])
 
     def rkey(r):
-        m = re.match(r"([A-Z]*)(\d*)([A-Z]*)", r[0])
-        return (m.group(1), int(m.group(2) or 0), m.group(3), r[1], r[7])
+        m = re.match(r"([A-Z]*)(\d*)([A-Z]*)", r[1])
+        return (CO_ORDER[r[0]], m.group(1), int(m.group(2) or 0), m.group(3), r[1], r[2], r[7])
 
     routes.sort(key=rkey)
     today = datetime.date.today().strftime("%Y%m%d")
@@ -122,7 +138,10 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"{len(routes)} Varianten, {len(stops)} Haltestellen -> {os.path.getsize(OUT)//1024} KB")
+    per = {}
+    for r in routes:
+        per[r[0]] = per.get(r[0], 0) + 1
+    print(f"{len(routes)} Varianten {per}, {len(stops)} Haltestellen -> {os.path.getsize(OUT)//1024} KB")
 
 
 if __name__ == "__main__":
