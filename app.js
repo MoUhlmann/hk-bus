@@ -194,7 +194,7 @@ const fareAt = (v, p) => Array.isArray(v.fare) ? (v.fare[p] ?? v.fare[v.fare.len
 /* ---------- Live-Daten ---------- */
 let active = 0; const queue = [];
 function pump() { while (active < 6 && queue.length) { const [fn, ok, no] = queue.shift(); active++; fn().then(ok, no).finally(() => { active--; pump(); }); } }
-const limit = fn => new Promise((ok, no) => { queue.push([fn, ok, no]); pump(); });
+const limit = (fn, hi) => new Promise((ok, no) => { queue[hi ? 'unshift' : 'push']([fn, ok, no]); pump(); });
 /* iPhone/Safari (alle iPhone-Browser nutzen WebKit): Bei cache:'no-store' schickt Safari zusätzliche Kopfzeilen,
    die Citybus, NLB, MTR, Sun Ferry und HKKF ablehnen (geprüft am 9.12.2026). Deshalb dort normal abrufen und
    mit Zeitstempel in der Adresse dafür sorgen, dass keine alten Zeiten aus dem Zwischenspeicher kommen.
@@ -210,13 +210,13 @@ function fetchPlan(url) {
   return { url, opt: {} };
 }
 function getJSON(url, ms = 10000) {
-  return limit(async () => {
+  return limit(async () => { // eine offene Detailansicht hat Vorrang vor der Startseite
     const ac = new AbortController(), h = setTimeout(() => ac.abort(), ms);
     const plan = fetchPlan(url), opt = { ...plan.opt, signal: ac.signal };
     if (EMULATE_SAFARI && opt.cache === 'no-store') opt.headers = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
     try { const r = await fetch(plan.url, opt); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
     finally { clearTimeout(h); }
-  });
+  }, stack.length > 0);
 }
 const cache = new Map();
 function cached(key, fn, ttl = 20000) {
