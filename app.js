@@ -270,7 +270,7 @@ function ferryLive(v) {
   if (v.co === 'sunferry') url = `https://www.sunferry.com.hk/eta/?route=${encodeURIComponent(v.route)}`;
   else if (v.co === 'hkkf') url = `https://www.hkkfeta.com/opendata/eta/${v.route.replace(/^KF/, '')}/${v.b === 'I' ? 'inbound' : 'outbound'}`;
   else return Promise.resolve(null); // Fortune Ferry: keine verlässlichen Live-Daten
-  return cached('f' + url, () => getJSON(url).then(j => {
+  return cached('f' + url, () => getJSON(url, 8000).then(j => {
     const now = Date.now(), zh = settings.lang === 'zh';
     const list = (j && Array.isArray(j.data) ? j.data : []).map(x => ({
       dep: hhmmNear(x.depart_time || x.Depart_Time || x.departTime, now),
@@ -282,7 +282,7 @@ function ferryLive(v) {
     })).filter(x => x.eta || x.dep);
     for (const x of list) if (x.dep && x.eta && x.eta > x.dep) { const m = (x.eta - x.dep) / 60000; if (m > 5 && m < 120) ferryDur.set(v.key + '|' + v.b, m); }
     return list;
-  }), 30000);
+  }), 45000);
 }
 const boatText = x => x.rmk || ((x.fast ? 'Schnellfähre' : 'Fähre') + ' unterwegs' + (x.vessel ? ' (' + x.vessel + ')' : ''));
 /* Live-Fahrt der passenden Fahrplan-Abfahrt zuordnen (nächste Abfahrt, höchstens 8 Min daneben) */
@@ -296,9 +296,11 @@ function matchFerry(live, tts) {
   }
   return m;
 }
+/* Live-Daten der Fähren nicht abwarten, wenn der Server hängt (am 9.12. brachen Anfragen nach 11 s ab):
+   nach 2,5 s mit dem Fahrplan weiter, die Live-Daten kommen beim nächsten Auffrischen dazu */
+const soon = (p, ms) => Promise.race([p.catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
 async function ferryEta(v, p) {
-  let live = null;
-  try { live = await ferryLive(v); } catch (e) { live = null; }
+  const live = await soon(ferryLive(v), 2500);
   const now = Date.now(), last = p === v.stops.length - 1;
   const off = p ? rideMin(v, 0, p) : 0, out = [], used = new Set();
   const tts = timetable(v, now - (off + 90) * 60000, 300), match = matchFerry(live, tts);
@@ -332,7 +334,7 @@ function reverseFerries(v) {
   return revCache.get(v.i);
 }
 async function incomingBoats(v) {
-  const lists = await Promise.all(reverseFerries(v).map(x => ferryLive(x).catch(() => null)));
+  const lists = await Promise.all(reverseFerries(v).map(x => soon(ferryLive(x), 2500)));
   const seen = new Set(), out = [];
   for (const l of lists) for (const b of l || []) {
     const k = (b.vessel || '') + '|' + b.eta;
