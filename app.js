@@ -838,7 +838,7 @@ function openStopPop(si, vi, p, depT) {
       const all = [];
       for (const d of deps) if (d.list) d.list.forEach(e => all.push({ d, e }));
       all.sort((a, b) => a.e.t - b.e.t);
-      $('#popAll').innerHTML = deps.length && deps.every(d => d.list === null) ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : all.slice(0, 20).map(x => depRow(x.d.v, x.d.p, [x.e], true, v && x.d.v.key === v.key)).join('') || '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
+      $('#popAll').innerHTML = deps.length && deps.every(d => d.list === null) ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : all.slice(0, 20).map(x => depRow(x.d.v, x.d.p, [x.e], true, v && x.d.v.key === v.key && depT && Math.abs(x.e.t - depT) < 90000)).join('') || '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
     }
   });
 }
