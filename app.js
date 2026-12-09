@@ -813,24 +813,29 @@ function closePop() {
   const t = popThen; popThen = null;
   if (t) setTimeout(t, 30);
 }
-function openStopPop(si, vi, p, depT) {
+function openStopPop(si, vi, p, depT, k) {
   const st = stationAt(si), v = vi != null ? R[vi] : null;
+  const alts = v && k != null && isBus(v) ? equivLegs({ v, p, k }) : v ? [{ v, p, k }] : [];
+  const names = [...new Set(alts.map(a => lbl(a.v)))].join(', ');
   openPop({
     st,
     render(b) {
       b.innerHTML = `<div class="pophd"><div><div class="en">${esc(nm(st))}</div><div class="zh">${esc(nm2(st))}${hubLabel(st)}</div></div><button class="ib" data-act="popclose" aria-label="Schließen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-        ${v ? `<div class="h2">Deine Verbindung: ${esc(lbl(v))} → ${esc(dest(v))}</div><div id="popMine"><div class="card"><div class="skel"></div></div></div>` : ''}
+        ${v ? `<div class="h2">Deine Verbindung: ${esc(names)} → ${esc(k != null ? nm(S[v.stops[k]]) : dest(v))}</div><div id="popMine"><div class="card"><div class="skel"></div></div></div>` : ''}
         ${st.hub === 'ferry' ? '<div id="popInc"></div>' : ''}
         <div class="h2">Alle Abfahrten hier</div><div class="card" id="popAll"><div class="skel"></div><div class="skel"></div></div>
         <button class="btn ghost" data-act="popfull" style="width:100%;margin-top:12px">Haltestelle mit Karte öffnen</button>`;
     },
     async update() {
       const self = this;
-      if (v) etaFor(v, p).then(l => {
+      if (v) Promise.all(alts.map(a => etaFor(a.v, a.p).then(l => ({ a, l })))).then(res => {
         if (popView !== self) return;
-        const near = l && depT ? l.reduce((b, e) => (!b || Math.abs(e.t - depT) < Math.abs(b.t - depT) ? e : b), null) : null;
-        const rows = l === null ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : l.length ? l.slice(0, 5).map(e => depRow(v, p, [e], true, e === near)).join('') : '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
-        $('#popMine').innerHTML = ferryCheck(v, l, near ? near.t : null) + '<div class="card">' + rows + '</div>';
+        const fail = res.every(r => r.l === null);
+        const all = res.flatMap(r => (r.l || []).map(e => ({ a: r.a, e }))).sort((x, y) => x.e.t - y.e.t);
+        const mine = depT ? all.reduce((b, x) => (x.a.v === v && (!b || Math.abs(x.e.t - depT) < Math.abs(b.e.t - depT)) ? x : b), null) : null;
+        const rows = fail ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : all.length ? all.slice(0, 6).map(x => depRow(x.a.v, x.a.p, [x.e], true, x === mine)).join('') : '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
+        const l0 = (res.find(r => r.a.v === v) || res[0]).l;
+        $('#popMine').innerHTML = ferryCheck(v, l0, mine ? mine.e.t : null) + '<div class="card">' + rows + '</div>';
       });
       if (st.hub === 'ferry') incomingHere(st).then(h => { if (popView === self && $('#popInc')) $('#popInc').innerHTML = h; });
       const deps = await stationDeps(st);
@@ -838,7 +843,7 @@ function openStopPop(si, vi, p, depT) {
       const all = [];
       for (const d of deps) if (d.list) d.list.forEach(e => all.push({ d, e }));
       all.sort((a, b) => a.e.t - b.e.t);
-      $('#popAll').innerHTML = deps.length && deps.every(d => d.list === null) ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : all.slice(0, 20).map(x => depRow(x.d.v, x.d.p, [x.e], true, v && x.d.v.key === v.key && depT && Math.abs(x.e.t - depT) < 90000)).join('') || '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
+      $('#popAll').innerHTML = deps.length && deps.every(d => d.list === null) ? '<div class="note">Live-Daten gerade nicht erreichbar.</div>' : all.slice(0, 20).map(x => depRow(x.d.v, x.d.p, [x.e], true, v && alts.some(a => a.v.key === x.d.v.key) && depT && Math.abs(x.e.t - depT) < 90000)).join('') || '<div class="note">Gerade keine Abfahrt gemeldet.</div>';
     }
   });
 }
@@ -1294,6 +1299,23 @@ function estimate(t) {
   t.legs.forEach((L, n) => { if (n) x += (L.tw.w + 2) * 60000; L.dep = x + L.wait * 60000; x = L.dep + L.ride * 60000; });
   t.arr = x + t.dw.w * 60000;
 }
+/* Gleichwertige Linien: Busse, die an derselben Haltestelle abfahren und dieselbe Ausstiegshaltestelle erreichen
+   (z. B. NLB 1, 2 und 4 von Butterfly Crest zum Mui Wo Ferry Pier). Die Verbindung nimmt dann die nächste davon. */
+function equivLegs(L) {
+  const out = [{ v: L.v, p: L.p, k: L.k }];
+  if (!isBus(L.v)) return out;
+  const z = S[L.v.stops[L.k]], base = rideMin(L.v, L.p, L.k), seen = new Set([L.v.key + '|' + dirKey(L.v)]);
+  for (const i of stationAt(L.v.stops[L.p]).ids) for (const [vi, p] of byStop[i]) {
+    const v = R[vi], key = v.key + '|' + dirKey(v);
+    if (!isBus(v) || seen.has(key) || isLoop(v)) continue;
+    for (let k = p + 1; k < v.stops.length; k++) {
+      if (dist(S[v.stops[k]], z) > 120) continue;
+      if (rideMin(v, p, k) <= base * 1.6 + 5) { out.push({ v, p, k }); seen.add(key); }
+      break;
+    }
+  }
+  return out;
+}
 async function refine(t) {
   if (t.walk) { t.dep = Date.now(); t.arr = t.dep + t.wmin * 60000; return; }
   const now = Date.now();
@@ -1301,8 +1323,25 @@ async function refine(t) {
   t.noBus = false;
   for (let n = 0; n < t.legs.length; n++) {
     const L = t.legs[n], ready = n ? x + (L.tw.w + 1) * 60000 : x - 30000;
-    const e = await etaFor(L.v, L.p);
-    const nx = e && e.find(z => z.t >= ready);
+    let e, nx;
+    if (isBus(L.v)) {
+      const alts = equivLegs(L);
+      const res = await Promise.all(alts.map(async a => ({ a, e: await etaFor(a.v, a.p) })));
+      let best = null;
+      for (const r of res) {
+        const z = r.e && r.e.find(q => q.t >= ready);
+        if (!z) continue;
+        const arr = z.t + rideMin(r.a.v, r.a.p, r.a.k) * 60000;
+        if (!best || arr < best.arr - 30000 || (Math.abs(arr - best.arr) <= 30000 && !z.sched && best.z.sched)) best = { ...r, z, arr };
+      }
+      if (best && best.a.v !== L.v) { L.v = best.a.v; L.p = best.a.p; L.k = best.a.k; L.ride = rideMin(L.v, L.p, L.k); }
+      e = best ? best.e : (res[0].e === null && res.every(r => r.e === null) ? null : res.flatMap(r => r.e || []));
+      nx = best ? best.z : null;
+      L.alts = alts.map(a => a.v);
+    } else {
+      e = await etaFor(L.v, L.p);
+      nx = e && e.find(z => z.t >= ready);
+    }
     L.live = nx ? !nx.sched : false;
     L.inc = nx && nx.incoming ? nx.rmk : '';
     L.list = e; L.ok = !!(nx && nx.incoming);
@@ -1359,6 +1398,8 @@ async function runTrip() {
   await Promise.all(trips.map(t => refine(t).catch(() => {})));
   if (gen !== tripGen) return;
   trips.sort((x, y) => x.arr - y.arr || x.legs.length - y.legs.length);
+  const seenT = new Set();
+  trips = trips.filter(t => { const k = t.walk ? 'walk' : t.legs.map(L => L.v.key + '@' + Math.round(L.dep / 60000)).join('|'); if (seenT.has(k)) return false; seenT.add(k); return true; });
   paintTrips();
 }
 function paintTrips() {
@@ -1398,9 +1439,11 @@ function tripHTML(t) {
   t.legs.forEach((L, n) => {
     const a = S[L.v.stops[L.p]], z = S[L.v.stops[L.k]], between = L.v.stops.slice(L.p + 1, L.k), arr = L.dep + L.ride * 60000;
     if (n) h += walkSeg(L.tw.w, L.tw.d, 'Umstieg') || '<div class="seg walk">Umstieg an derselben Haltestelle</div>';
-    h += `<button class="p" data-sp="${L.v.stops[L.p]}" data-sv="${L.v.i}" data-spp="${L.p}" data-st0="${Math.round(L.dep)}"><span class="tm">${clock(L.dep)}</span><div class="en">${esc(nm(a))}</div><small>${esc(nm2(a))}</small><span class="chk">Abfahrten hier prüfen ›</span></button>`;
+    h += `<button class="p" data-sp="${L.v.stops[L.p]}" data-sv="${L.v.i}" data-spp="${L.p}" data-spk="${L.k}" data-st0="${Math.round(L.dep)}"><span class="tm">${clock(L.dep)}</span><div class="en">${esc(nm(a))}</div><small>${esc(nm2(a))}</small><span class="chk">Abfahrten hier prüfen ›</span></button>`;
     h += `<div class="seg" style="border-left-color:${lineColor(L.v)}"><button class="lg" data-route="${L.v.i}" data-p="${L.p}">${badge(L.v)}<span>→ ${esc(dest(L.v))}<small style="display:block;color:var(--mut);font-weight:400">${esc(opName(L.v))}</small></span></button>
       <div class="small" style="padding:6px 0 2px">${L.live ? '<span class="live">● live</span> ' : isFerry(L.v) ? 'Fahrplan · ' : 'geschätzt · '}Abfahrt ${clock(L.dep)}${fareAt(L.v, L.p) ? ' · ' + money(fareAt(L.v, L.p)) : ''}</div>
+      ${L.alts && L.alts.length > 1 ? `<div class="small" style="padding:2px 0">Fahren auch dorthin: ${[...new Set(L.alts.map(a => a.route))].filter(r => r !== L.v.route).sort((x, y) => x.localeCompare(y, 'en', { numeric: true })).map(r => '<b>' + esc(r) + '</b>').join(', ')}. Eingeplant ist der nächste Bus.</div>` : ''}
+      ${isBus(L.v) && L.list !== undefined && !L.known ? `<div class="infobox">Für ${L.alts && L.alts.length > 1 ? 'diese Linien' : 'diese Linie'} ist gerade keine Abfahrt gemeldet. Die Zeit ist nur geschätzt – vielleicht fährt jetzt keiner. Tippe auf die Haltestelle zum Prüfen.</div>` : ''}
       ${isFerry(L.v) && L.list !== undefined ? ferryCheck(L.v, L.list, L.dep) : ''}
       ${between.length ? `<details><summary>${between.length} Zwischenhalt${between.length === 1 ? '' : 'e'} · ca. ${Math.round(L.ride)} Min</summary><ol>${between.map(s => `<li>${esc(nm(S[s]))}</li>`).join('')}</ol></details>` : `<div class="small">ca. ${Math.round(L.ride)} Min</div>`}</div>`;
     h += `<button class="p" data-sp="${L.v.stops[L.k]}"><span class="tm">${clock(arr)}</span><div class="en">${esc(nm(z))}</div><small>Aussteigen · ${esc(nm2(z))}</small><span class="chk">Abfahrten hier ›</span></button>`;
@@ -1476,7 +1519,7 @@ document.addEventListener('click', e => {
   if (d.line) { const v = ROUTES.get(d.line); return v && openRoute(v[0].i); }
   if (d.open) return openStation(d.open);
   if (d.trip != null) return openTrip(+d.trip);
-  if (d.sp != null) return openStopPop(+d.sp, d.sv != null ? +d.sv : null, d.spp != null ? +d.spp : null, d.st0 ? +d.st0 : null);
+  if (d.sp != null) return openStopPop(+d.sp, d.sv != null ? +d.sv : null, d.spp != null ? +d.spp : null, d.st0 ? +d.st0 : null, d.spk != null ? +d.spk : null);
   if (d.act === 'popclose') return history.back();
   if (d.act === 'popfull') { const k = popView && popView.st.key; popThen = () => k && openStation(k); return history.back(); }
   if (d.tsel != null) { const v = topView(); return v && v.sel && v.sel(+d.tsel); }
