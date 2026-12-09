@@ -317,7 +317,44 @@ async function ferryEta(v, p) {
     if (rep >= 0) out.splice(rep, 1);
     out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: boatText(x), dest: '', boat: x });
   }
+  if (p === 0) await assignIncoming(v, out, now);
   return out.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
+}
+/* Gegenrichtung: Fähren, die gerade zum Abfahrtsanleger von v fahren (z. B. Central → Mui Wo für die Abfahrt ab Mui Wo) */
+const revCache = new Map();
+function reverseFerries(v) {
+  if (!revCache.has(v.i)) {
+    const a = S[v.stops[0]], z = S[v.stops[v.stops.length - 1]];
+    revCache.set(v.i, R.filter(x => x.co === v.co && x !== v && dist(S[x.stops[x.stops.length - 1]], a) < 150 && dist(S[x.stops[0]], z) < 400));
+  }
+  return revCache.get(v.i);
+}
+async function incomingBoats(v) {
+  const lists = await Promise.all(reverseFerries(v).map(x => ferryLive(x).catch(() => null)));
+  const seen = new Set(), out = [];
+  for (const l of lists) for (const b of l || []) {
+    const k = (b.vessel || '') + '|' + b.eta;
+    if (!b.eta || b.eta < Date.now() - 2 * 60000 || seen.has(k)) continue;
+    seen.add(k); out.push(b);
+  }
+  return out.sort((a, b) => a.eta - b.eta);
+}
+/* Ankommende Fähre der nächsten Abfahrt zuordnen: bestätigt die Abfahrt live und zeigt Verspätung */
+async function assignIncoming(v, deps, now) {
+  const inc = await incomingBoats(v);
+  if (!inc.length) return;
+  const up = deps.filter(e => e.t > now - 30000 && e.t < now + 120 * 60000).sort((a, b) => a.t - b.t);
+  let j = 0;
+  for (const e of up) {
+    while (j < inc.length && inc[j].eta < e.t - 75 * 60000) j++;
+    const b = inc[j];
+    if (!b || b.eta > e.t + 25 * 60000) continue;
+    j++;
+    e.sched = false; e.incoming = b; e.plan = e.t;
+    const who = (b.fast ? 'Schnellfähre' : 'Fähre') + (b.vessel ? ' ' + b.vessel : '');
+    if (b.eta + 2 * 60000 > e.t) { e.t = b.eta + 4 * 60000; e.late = true; e.rmk = `verspätet: ${who} kommt erst ${clock(b.eta)} an (Plan ${clock(e.plan)})`; }
+    else e.rmk = `${who} unterwegs hierher, Ankunft ${clock(b.eta)}`;
+  }
 }
 async function etaFor(v, p) {
   const stop = S[v.stops[p]].id;
@@ -428,12 +465,12 @@ function minsHTML(list) {
   const a = list[0], m = mins(a.t);
   const main = m <= 0 ? 'jetzt' : m + ' Min';
   const sub = list[1] ? 'dann ' + Math.max(0, mins(list[1].t)) + (list[2] ? ', ' + Math.max(0, mins(list[2].t)) : '') : '';
-  return `<div class="mins"><b class="${a.sched ? '' : 'live'}">${main}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  return `<div class="mins"><b class="${a.late ? 'late' : a.sched ? '' : 'live'}">${main}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
 }
 function depRow(v, p, list) {
   const a = list && list[0];
   const d = (a && a.dest) || dest(v);
-  const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + (a.arr ? 'Ankunft ' : '') + clock(a.t) + (a.rmk ? ' · ' + esc(a.rmk) : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
+  const sub = a ? (a.sched ? (isFerry(v) ? 'Fahrplan · ' : 'planmäßig · ') : '<span class="dot"></span>') + (a.arr ? 'Ankunft ' : a.incoming ? 'Abfahrt ' : '') + clock(a.t) + (a.rmk ? ' · ' + esc(a.rmk) : '') + (a.co === 'kmb' && v.co === 'ctb' ? ' · KMB' : '') : '';
   return `<button class="dep" data-route="${v.i}" data-p="${p}">${badge(v)}<span class="to">${esc(d)}${sub ? `<small>${sub}</small>` : ''}</span>${minsHTML(list)}</button>`;
 }
 
@@ -856,10 +893,14 @@ function openRoute(vi, p) {
       if (topView() !== this || this.v !== v) return;
       const box = $('#rtLive');
       const sail = (live || []).filter(x => x.eta && x.eta > Date.now() - 60000);
+      let inc = [];
+      try { inc = (await incomingBoats(v)).slice(0, 2); } catch (e) { inc = []; }
+      if (topView() !== this || this.v !== v) return;
       if (box) box.innerHTML = live === null ? (v.co === 'fortuneferry' ? 'Für diese Fähre gibt es keine Live-Daten, nur den Fahrplan.' : 'Live-Daten der Fähre gerade nicht erreichbar.')
         : sail.length ? sail.map(x => `<span class="live">● live</span> ${x.fast ? 'Schnellfähre ' : ''}${x.vessel ? esc(x.vessel) + ' · ' : ''}${x.dep ? 'ab ' + clock(x.dep) + ' · ' : ''}Ankunft <b>${clock(x.eta)}</b>${x.rmk ? ' · ' + esc(x.rmk) : ''}`).join('<br>')
         : 'Gerade ist keine Fähre dieser Linie unterwegs.';
-      if (this.h) paintMap(this.h, { ...this.spec, boats: sail.filter(x => x.lat && x.lng).map(x => ({ lat: x.lat, lng: x.lng, tip: (x.vessel ? x.vessel + ' · ' : '') + 'an ' + clock(x.eta) })) });
+      if (box && inc.length) box.innerHTML += '<br>' + inc.map(x => `<span class="live">● live</span> auf dem Weg nach ${esc(orig(v))}: ${x.fast ? 'Schnellfähre ' : ''}${x.vessel ? esc(x.vessel) + ' · ' : ''}Ankunft <b>${clock(x.eta)}</b>`).join('<br>');
+      if (this.h) paintMap(this.h, { ...this.spec, boats: [...sail, ...inc].filter(x => x.lat && x.lng).map(x => ({ lat: x.lat, lng: x.lng, tip: (x.vessel ? x.vessel + ' · ' : '') + (inc.includes(x) ? 'nach ' + orig(v) + ' ' : 'an ') + clock(x.eta) })) });
     },
     async fillEta(k) {
       const list = await etaFor(this.v, k), el = document.getElementById('eta' + k);
