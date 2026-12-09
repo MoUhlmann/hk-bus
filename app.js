@@ -322,7 +322,9 @@ async function ferryEta(v, p) {
     out.push({ t: x.eta, co: v.co, sched: false, ferry: true, arr: last, rmk: boatText(x), dest: '', boat: x });
   }
   if (p === 0) await assignIncoming(v, out, now);
-  return out.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
+  const res = out.filter(e => e.t > now - 30000).sort((a, b) => a.t - b.t);
+  res.liveOk = live !== null || v.co === 'fortuneferry';
+  return res;
 }
 /* Gegenrichtung: Fähren, die gerade zum Abfahrtsanleger von v fahren (z. B. Central → Mui Wo für die Abfahrt ab Mui Wo) */
 const revCache = new Map();
@@ -807,11 +809,13 @@ function openStation(key) {
     },
     async arrivals() {
       const rows = [];
+      let fail = false;
       this.nextPlan = null;
       for (const i of st.ids) for (const [vi, p] of byStop[i]) {
         const v = R[vi];
         if (!isFerry(v) || p !== v.stops.length - 1) continue;
         const list = await ferryEta(v, p);
+        if (list.liveOk === false && v.co !== 'fortuneferry') fail = true;
         for (const e of list.filter(e => !e.sched)) rows.push({ v, e });
         const nx = list.find(e => e.sched);
         if (nx && (!this.nextPlan || nx.t < this.nextPlan.t)) this.nextPlan = { t: nx.t, v };
@@ -819,7 +823,7 @@ function openStation(key) {
       const box = $('#stArr');
       if (!box || topView() !== this) return;
       rows.sort((a, b) => a.e.t - b.e.t);
-      box.innerHTML = rows.length ? `<div class="h2">Unterwegs hierher</div><div class="card">${rows.map(({ v, e }) => { const m = mins(e.t); return `<button class="dep" data-route="${v.i}" data-p="${v.stops.length - 1}">${badge(v)}<span class="to">aus ${esc(orig(v))}<small>${e.sched ? 'Fahrplan · ' : '<span class="dot"></span>'}Ankunft ${clock(e.t)}${e.rmk ? ' · ' + esc(e.rmk) : ''}</small></span><div class="mins"><b class="${e.sched ? '' : 'live'}">${m <= 0 ? 'jetzt' : m + ' Min'}</b></div></button>`; }).join('')}</div><div class="h2">Abfahrten</div>` : `<div class="h2">Unterwegs hierher</div><div class="note card">Gerade ist keine Fähre hierher unterwegs.${this.nextPlan ? ' Nächste Ankunft laut Fahrplan: ' + clock(this.nextPlan.t) + ' aus ' + esc(orig(this.nextPlan.v)) + '.' : ''}</div><div class="h2">Abfahrten</div>`;
+      box.innerHTML = rows.length ? `<div class="h2">Unterwegs hierher</div><div class="card">${rows.map(({ v, e }) => { const m = mins(e.t); return `<button class="dep" data-route="${v.i}" data-p="${v.stops.length - 1}">${badge(v)}<span class="to">aus ${esc(orig(v))}<small>${e.sched ? 'Fahrplan · ' : '<span class="dot"></span>'}Ankunft ${clock(e.t)}${e.rmk ? ' · ' + esc(e.rmk) : ''}</small></span><div class="mins"><b class="${e.sched ? '' : 'live'}">${m <= 0 ? 'jetzt' : m + ' Min'}</b></div></button>`; }).join('')}</div><div class="h2">Abfahrten</div>` : `<div class="h2">Unterwegs hierher</div><div class="note card">${fail ? 'Live-Daten der Fähren gerade nicht erreichbar – unten steht der Fahrplan.' : 'Gerade ist keine Fähre hierher unterwegs.'}${this.nextPlan ? ' Nächste Ankunft laut Fahrplan: ' + clock(this.nextPlan.t) + ' aus ' + esc(orig(this.nextPlan.v)) + '.' : ''}</div><div class="h2">Abfahrten</div>`;
     },
     paint() {
       const deps = this.deps || [], box = $('#stDeps');
