@@ -1400,6 +1400,8 @@ async function runTrip() {
   trips.sort((x, y) => x.arr - y.arr || x.legs.length - y.legs.length);
   const seenT = new Set();
   trips = trips.filter(t => { const k = t.walk ? 'walk' : t.legs.map(L => L.v.key + '@' + Math.round(L.dep / 60000)).join('|'); if (seenT.has(k)) return false; seenT.add(k); return true; });
+  // Vorschläge weglassen, die nicht früher losfahren, aber später ankommen als ein anderer (z. B. gleicher Bus, spätere Fähre)
+  trips = trips.filter(t => t.walk || !trips.some(o => o !== t && !o.walk && o.dep >= t.dep - 30000 && o.arr <= t.arr - 60000 && o.legs.length <= t.legs.length));
   paintTrips();
 }
 function paintTrips() {
